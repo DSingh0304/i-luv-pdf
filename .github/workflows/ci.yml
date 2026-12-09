@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-quality:
+    name: Web Lint, Typecheck, Test & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check if Next.js app is initialized
+        id: check_pkg
+        run: |
+          if [ -f "package.json" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup pnpm
+        if: steps.check_pkg.outputs.exists == 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        if: steps.check_pkg.outputs.exists == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        if: steps.check_pkg.outputs.exists == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Lint
+        if: steps.check_pkg.outputs.exists == 'true'
+        run: pnpm lint
+
+      - name: Run Typecheck
+        if: steps.check_pkg.outputs.exists == 'true'
+        run: pnpm typecheck
+
+      - name: Run Unit Tests
+        if: steps.check_pkg.outputs.exists == 'true'
+        run: pnpm test
+
+      - name: Build Production Bundle
+        if: steps.check_pkg.outputs.exists == 'true'
+        run: pnpm build
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+
+  worker-quality:
+    name: Python Worker Lint & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check if worker service is initialized
+        id: check_worker
+        run: |
+          if [ -f "worker/pyproject.toml" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Python
+        if: steps.check_worker.outputs.exists == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv & dependencies
+        if: steps.check_worker.outputs.exists == 'true'
+        run: |
+          pip install uv
+          cd worker && uv sync --dev
+
+      - name: Run Ruff & Pytest
+        if: steps.check_worker.outputs.exists == 'true'
+        run: |
+          cd worker
+          uv run ruff check .
+          uv run pytest
