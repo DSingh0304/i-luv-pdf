@@ -12,7 +12,7 @@ Before writing code or making architectural decisions, read:
 - **Plan before large edits:** For new tools or infra changes, outline the exact files, worker/cache strategy, and test plan first.
 - **Reuse shared primitives:** Never duplicate dropzone logic, file validation, IndexedDB caching, or worker messaging across tools. Use the shared tool registry and hooks.
 - **Verify every change:** Run `pnpm typecheck`, `pnpm lint`, and `pnpm test` after edits. Never claim tests pass without running them.
-- **Respect `docs/`:** The `docs/` directory is untracked by design (`.gitignore`). Use it for local planning, but keep repo-level specs in `AGENTS.md` and `DESIGN.md`.
+- **Keep docs aligned:** Architecture and planning docs live in `docs/`, while repo-level agent and UI specs live in `AGENTS.md` and `DESIGN.md`.
 
 ## Key Commands (Once Scaffolded)
 - Dev server: `pnpm dev`

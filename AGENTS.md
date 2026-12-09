@@ -58,6 +58,6 @@ If a check cannot run yet (e.g., before project scaffolding), explicitly state w
 
 ## 5. Git & Docs Hygiene
 
-- `docs/` is **intentionally untracked** in `.gitignore` for local planning and scratch architecture notes. Do not force-add `docs/`.
+- Architecture and planning docs live in [`docs/`](./docs/). Keep them updated as phases complete.
 - Keep commits atomic and conventional (`feat:`, `fix:`, `chore:`, `docs:`, `ci:`).
 - Always check `DESIGN.md` before building or modifying UI components.

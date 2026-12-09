@@ -1,6 +1,3 @@
-# Untracked local planning & architecture docs
-docs/
-
 # Dependencies
 node_modules/
 .pnpm-store/
