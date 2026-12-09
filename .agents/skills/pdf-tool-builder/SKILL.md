@@ -8,8 +8,8 @@ description: Step-by-step guide for implementing any new PDF tool in I-Luv-PDF w
 Use this skill whenever adding or refactoring a PDF tool (e.g., Merge, Split, Compress, Convert, Rotate, Protect, OCR).
 
 ## 1. Decide Execution Mode
-- **Client-Side (Web Worker + WASM):** Default for Merge, Split, Remove/Extract/Organize Pages, Rotate, Watermark, Page Numbers, Crop, JPG↔PDF, Protect/Unlock (`qpdf-wasm`), and client-side Compress.
-- **Server-Side (Ephemeral Worker):** Only when browser WASM is impractical or low-fidelity (Word/Excel/PPT↔PDF via LibreOffice, HTML→PDF via headless Chromium, PDF/A validation, multi-language heavy OCR).
+- **Client-Side (Web Worker + WASM):** Default for Merge, Split, Remove/Extract/Organize Pages, Rotate, Watermark, Page Numbers, Crop, JPG↔PDF, Protect/Unlock/Repair (`qpdf-wasm`), Compress, OCR (`tesseract.js`), Rasterized Redact, and PDF→Office.
+- **Cloudflare Edge (Workers + Browser Rendering):** Only for HTML→PDF and Office→HTML→PDF via `@cloudflare/puppeteer` + R2 + KV.
 
 ## 2. Implementation Checklist
 1. **Register Tool Metadata** in `src/lib/tools/registry.ts`:
@@ -23,7 +23,7 @@ Use this skill whenever adding or refactoring a PDF tool (e.g., Merge, Split, Co
 5. **Integrate Caching:**
    - Compute SHA-256 of input bytes + serialized options.
    - Check IndexedDB cache (`iluvpdf-cache`) before running; store output blob with LRU eviction on completion.
-   - For `server` mode, check Redis `job:{tool}:{sha256}:{optionsHash}` before enqueueing.
+   - For `edge` mode, check Cloudflare KV `job:{tool}:{sha256}:{optionsHash}` before invoking Browser Rendering.
 6. **Build Route & UI** at `src/app/tools/[slug]/page.tsx` (or tool-specific route):
    - Follow `DESIGN.md` tokens, privacy badge (`Local` vs `Cloud`), keyboard accessibility, and zero-CLS `<AdSlot />` placement.
    - Render post-download `<SupportBmcCard />` and "Chain with another tool" quick actions.

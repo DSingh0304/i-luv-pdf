@@ -59,43 +59,8 @@ jobs:
         if: steps.check_pkg.outputs.exists == 'true'
         run: pnpm test
 
-      - name: Build Production Bundle
+      - name: Build Production & Cloudflare Bundle
         if: steps.check_pkg.outputs.exists == 'true'
         run: pnpm build
         env:
           NEXT_TELEMETRY_DISABLED: 1
-
-  worker-quality:
-    name: Python Worker Lint & Test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Check if worker service is initialized
-        id: check_worker
-        run: |
-          if [ -f "worker/pyproject.toml" ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Setup Python
-        if: steps.check_worker.outputs.exists == 'true'
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install uv & dependencies
-        if: steps.check_worker.outputs.exists == 'true'
-        run: |
-          pip install uv
-          cd worker && uv sync --dev
-
-      - name: Run Ruff & Pytest
-        if: steps.check_worker.outputs.exists == 'true'
-        run: |
-          cd worker
-          uv run ruff check .
-          uv run pytest
