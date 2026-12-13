@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdSlot } from "@/components/monetization/AdSlot";
 import { ToolWorkspace } from "@/components/tools/ToolWorkspace";
+import { SEO_USE_CASES } from "@/lib/seo/use-cases";
 import { getToolBySlug, TOOL_CATALOG } from "@/lib/tools/registry";
 
 export function generateStaticParams() {
@@ -82,6 +84,29 @@ export default async function ToolPage({
       </section>
 
       <AdSlot variant="leaderboard" slotId={`tool-${tool.slug}-bottom`} />
+
+      {/* Internal SEO Links to Popular Use Cases */}
+      <section className="mt-8 space-y-3">
+        <h2 className="text-sm font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+          Popular PDF Workflows
+        </h2>
+        <div className="flex flex-wrap gap-2">
+          {SEO_USE_CASES.slice(0, 6).map((uc) => (
+            <Link
+              key={uc.slug}
+              href={`/use-cases/${uc.slug}`}
+              className="rounded-full border px-3 py-1.5 text-xs font-medium transition-colors hover:opacity-80"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-default)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              {uc.title}
+            </Link>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

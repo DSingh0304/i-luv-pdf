@@ -37,10 +37,10 @@ export function Footer() {
           </h3>
           <ul className="space-y-2 text-sm" style={{ color: "var(--text-secondary)" }}>
             <li><Link href="/tools/merge-pdf" className="hover:underline">Merge PDF</Link></li>
-            <li><Link href="/tools/split-pdf" className="hover:underline">Split PDF</Link></li>
-            <li><Link href="/tools/compress-pdf" className="hover:underline">Compress PDF</Link></li>
-            <li><Link href="/tools/pdf-to-word" className="hover:underline">PDF to Word</Link></li>
-            <li><Link href="/pipeline" className="hover:underline">Multi-Step Pipeline</Link></li>
+            <li><Link href="/use-cases/compress-pdf-under-100kb" className="hover:underline">Compress Under 100KB</Link></li>
+            <li><Link href="/use-cases" className="hover:underline">All Use Cases</Link></li>
+            <li><Link href="/guides" className="hover:underline">PDF Guides</Link></li>
+            <li><Link href="/workbench" className="hover:underline">AI Workbench</Link></li>
           </ul>
         </div>
 

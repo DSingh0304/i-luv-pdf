@@ -73,6 +73,20 @@ export function Navbar({ onOpenPalette }: NavbarProps) {
             Pipeline
           </Link>
           <Link
+            href="/use-cases"
+            className="transition-colors hover:opacity-80"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            Use Cases
+          </Link>
+          <Link
+            href="/guides"
+            className="transition-colors hover:opacity-80"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            Guides
+          </Link>
+          <Link
             href="/workbench"
             className="transition-colors hover:opacity-80"
             style={{ color: "var(--brand-primary)" }}
