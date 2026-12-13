@@ -241,6 +241,14 @@ export const TOOL_CATALOG: PdfToolDefinition[] = [
           { label: "High Quality (Minimal loss)", value: "high" },
         ],
       },
+      {
+        key: "targetKB",
+        label: "Target Max Size (KB, 0 = use preset)",
+        type: "number",
+        defaultValue: 0,
+        min: 0,
+        max: 50000,
+      },
     ],
     howItWorks: [
       "Re-encodes heavy page bitmaps at your chosen quality preset in browser memory.",
@@ -809,6 +817,12 @@ export const TOOL_CATALOG: PdfToolDefinition[] = [
         label: "Region % (x,y,width,height from top-left)",
         type: "text",
         defaultValue: "10,10,80,15",
+      },
+      {
+        key: "autoDetectPii",
+        label: "Auto-scan & rasterize pages with PII (Email, Phone, SSN)",
+        type: "boolean",
+        defaultValue: true,
       },
     ],
     howItWorks: [

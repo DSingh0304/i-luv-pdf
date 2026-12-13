@@ -22,18 +22,34 @@ import { UniversalDropzone } from "../dropzone/UniversalDropzone";
 import { AdSlot } from "../monetization/AdSlot";
 import { SupportBmcCard } from "../monetization/SupportBmcCard";
 
-function buildDefaultOptions(tool: PdfToolDefinition): Record<string, unknown> {
+function buildDefaultOptions(
+  tool: PdfToolDefinition,
+  initialOptions?: Record<string, unknown>
+): Record<string, unknown> {
   const obj: Record<string, unknown> = {};
   for (const field of tool.optionFields) {
     obj[field.key] = field.defaultValue;
   }
-  return obj;
+  return { ...obj, ...initialOptions };
 }
 
-export function ToolWorkspace({ tool }: { tool: PdfToolDefinition }) {
+const NEXT_STEP_SUGGESTIONS: { slug: string; label: string }[] = [
+  { slug: "compress-pdf", label: "Compress PDF" },
+  { slug: "add-page-numbers", label: "Add Page Numbers" },
+  { slug: "protect-pdf", label: "Protect PDF" },
+  { slug: "redact-pdf", label: "Redact PII" },
+];
+
+export function ToolWorkspace({
+  tool,
+  initialOptions,
+}: {
+  tool: PdfToolDefinition;
+  initialOptions?: Record<string, unknown>;
+}) {
   const [files, setFiles] = useState<File[]>([]);
   const [options, setOptions] = useState<Record<string, unknown>>(() =>
-    buildDefaultOptions(tool)
+    buildDefaultOptions(tool, initialOptions)
   );
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState({ percent: 0, stage: "" });
@@ -332,12 +348,45 @@ export function ToolWorkspace({ tool }: { tool: PdfToolDefinition }) {
             </div>
 
             <SupportBmcCard processingMs={result.durationMs} />
+
+            <div
+              className="rounded-2xl border p-4"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-default)",
+              }}
+            >
+              <div
+                className="mb-2.5 text-xs font-bold uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Next Recommended Step
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {NEXT_STEP_SUGGESTIONS.filter((s) => s.slug !== tool.slug).map((s) => (
+                  <Link
+                    key={s.slug}
+                    href={`/tools/${s.slug}`}
+                    className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors hover:opacity-80"
+                    style={{
+                      backgroundColor: "var(--bg-subtle)",
+                      borderColor: "var(--border-default)",
+                    }}
+                  >
+                    <span>{s.label}</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </Link>
+                ))}
+              </div>
+            </div>
           </div>
         )}
       </div>
 
       <div className="space-y-6">
-        <AdSlot variant="rectangle" slotId={`tool-${tool.slug}-sidebar`} />
+        <div className="lg:sticky lg:top-24">
+          <AdSlot variant="rectangle" slotId={`tool-${tool.slug}-sidebar`} />
+        </div>
       </div>
     </div>
   );
