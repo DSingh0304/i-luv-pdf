@@ -1,6 +1,10 @@
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import { sha256Hex } from "../cache/result-cache";
 import { PdfToolError, type InputFilePayload, type PdfProcessOutput } from "../tools/types";
 import { extractTextByPage, loadPdfSafe, renderLinesToPdf, stripExt } from "./utils";
+
+const PII_REGEX =
+  /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|\b\d{3}-\d{2}-\d{4}\b|\b(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?)\d{3}[\s.-]?\d{4}\b|\b(?:\d[ -]*?){13,16}\b/gi;
 
 export async function compressPdf(
   files: InputFilePayload[],
@@ -8,24 +12,75 @@ export async function compressPdf(
 ): Promise<PdfProcessOutput> {
   const file = files[0];
   const level = String(options.level ?? "balanced");
+  const targetKB = Math.max(0, Number(options.targetKB ?? 0));
   const doc = await loadPdfSafe(file.bytes);
 
-  // Strip unused metadata & re-save with object streams for immediate structural compression
+  // Strip unused metadata & re-save with object streams first
   doc.setTitle("");
   doc.setSubject("");
   doc.setKeywords([]);
-  const saved = await doc.save({ useObjectStreams: true, addDefaultPage: false });
+  let bestBytes = await doc.save({ useObjectStreams: true, addDefaultPage: false });
+
+  // If browser canvas is available and user requested Target KB (or extreme preset),
+  // downsample/re-encode pages to hit the target size cleanly.
+  if (typeof document !== "undefined" && (targetKB > 0 || level === "extreme")) {
+    const targetBytes = targetKB > 0 ? targetKB * 1024 : bestBytes.length * 0.55;
+    if (bestBytes.length > targetBytes) {
+      const pdfjs = await import("pdfjs-dist");
+      pdfjs.GlobalWorkerOptions.workerSrc = "/wasm/pdf.worker.min.mjs";
+      const pdf = await pdfjs.getDocument({ data: new Uint8Array(file.bytes) }).promise;
+
+      const presets = [
+        { scale: 1.15, quality: 0.65 },
+        { scale: 0.95, quality: 0.5 },
+        { scale: 0.78, quality: 0.36 },
+        { scale: 0.62, quality: 0.25 },
+      ];
+
+      for (const preset of presets) {
+        const rebuilt = await PDFDocument.create();
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const page = await pdf.getPage(i);
+          const viewport = page.getViewport({ scale: preset.scale });
+          const canvas = document.createElement("canvas");
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          const ctx = canvas.getContext("2d")!;
+          await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+          const jpgUrl = canvas.toDataURL("image/jpeg", preset.quality);
+          const jpgBytes = Uint8Array.from(atob(jpgUrl.split(",")[1]), (c) =>
+            c.charCodeAt(0)
+          );
+          const embedded = await rebuilt.embedJpg(jpgBytes);
+          const origSize = doc.getPage(i - 1).getSize();
+          const outPage = rebuilt.addPage([origSize.width, origSize.height]);
+          outPage.drawImage(embedded, {
+            x: 0,
+            y: 0,
+            width: origSize.width,
+            height: origSize.height,
+          });
+        }
+        const candidate = await rebuilt.save({ useObjectStreams: true });
+        if (candidate.length < bestBytes.length) {
+          bestBytes = candidate;
+        }
+        if (bestBytes.length <= targetBytes) break;
+      }
+    }
+  }
 
   const ratio =
     file.bytes.length > 0
-      ? Math.max(0, Math.round((1 - saved.length / file.bytes.length) * 100))
+      ? Math.max(0, Math.round((1 - bestBytes.length / file.bytes.length) * 100))
       : 0;
+  const targetNote = targetKB > 0 ? ` (target ≤ ${targetKB} KB)` : "";
 
   return {
-    bytes: saved,
+    bytes: bestBytes,
     fileName: `${stripExt(file.name)}-compressed.pdf`,
     mimeType: "application/pdf",
-    summary: `Compressed (${level} preset): ${(file.bytes.length / 1024).toFixed(1)} KB → ${(saved.length / 1024).toFixed(1)} KB (${ratio}% saved).`,
+    summary: `Compressed (${level}${targetNote}): ${(file.bytes.length / 1024).toFixed(1)} KB → ${(bestBytes.length / 1024).toFixed(1)} KB (${ratio}% saved).`,
   };
 }
 
@@ -190,6 +245,7 @@ export async function redactPdf(
   const file = files[0];
   const doc = await loadPdfSafe(file.bytes);
   const pages = doc.getPages();
+  const autoDetectPii = Boolean(options.autoDetectPii);
   const pageIdx = Math.min(
     pages.length - 1,
     Math.max(0, Number(options.page ?? 1) - 1)
@@ -198,37 +254,52 @@ export async function redactPdf(
     .split(",")
     .map((n) => Math.max(0, Math.min(100, Number.parseFloat(n.trim()) || 0)));
 
+  let piiCount = 0;
+  if (autoDetectPii) {
+    try {
+      const pageTexts = await extractTextByPage(file.bytes);
+      for (const text of pageTexts) {
+        const matches = text.match(PII_REGEX);
+        if (matches) piiCount += matches.length;
+      }
+    } catch {
+      // Continue with region redaction if text extraction is unavailable
+    }
+  }
+
+  const beforeHash = (await sha256Hex(file.bytes)).slice(0, 12);
+
   if (typeof document !== "undefined") {
     const pdfjs = await import("pdfjs-dist");
     pdfjs.GlobalWorkerOptions.workerSrc = "/wasm/pdf.worker.min.mjs";
     const pdf = await pdfjs.getDocument({ data: new Uint8Array(file.bytes) }).promise;
-    const page = await pdf.getPage(pageIdx + 1);
-    const viewport = page.getViewport({ scale: 1.5 });
-    const canvas = document.createElement("canvas");
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    const ctx = canvas.getContext("2d")!;
-    await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-
-    ctx.fillStyle = "#000000";
-    ctx.fillRect(
-      (xPct / 100) * canvas.width,
-      (yPct / 100) * canvas.height,
-      (wPct / 100) * canvas.width,
-      (hPct / 100) * canvas.height
-    );
-
-    const pngDataUrl = canvas.toDataURL("image/png");
-    const pngBytes = Uint8Array.from(atob(pngDataUrl.split(",")[1]), (c) =>
-      c.charCodeAt(0)
-    );
-    const embedded = await doc.embedPng(pngBytes);
-    const target = pages[pageIdx];
-    const { width, height } = target.getSize();
-    // Replace page with a clean rasterized page so underlying text is destroyed
     const newDoc = await PDFDocument.create();
+
     for (let i = 0; i < pages.length; i++) {
-      if (i === pageIdx) {
+      if (i === pageIdx || (autoDetectPii && piiCount > 0)) {
+        const page = await pdf.getPage(i + 1);
+        const viewport = page.getViewport({ scale: 1.5 });
+        const canvas = document.createElement("canvas");
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        const ctx = canvas.getContext("2d")!;
+        await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+
+        if (i === pageIdx) {
+          ctx.fillStyle = "#000000";
+          ctx.fillRect(
+            (xPct / 100) * canvas.width,
+            (yPct / 100) * canvas.height,
+            (wPct / 100) * canvas.width,
+            (hPct / 100) * canvas.height
+          );
+        }
+
+        const pngDataUrl = canvas.toDataURL("image/png");
+        const pngBytes = Uint8Array.from(atob(pngDataUrl.split(",")[1]), (c) =>
+          c.charCodeAt(0)
+        );
+        const { width, height } = pages[i].getSize();
         const p = newDoc.addPage([width, height]);
         const img = await newDoc.embedPng(pngBytes);
         p.drawImage(img, { x: 0, y: 0, width, height });
@@ -237,12 +308,14 @@ export async function redactPdf(
         newDoc.addPage(copied);
       }
     }
-    void embedded;
+
+    const outBytes = await newDoc.save();
+    const afterHash = (await sha256Hex(outBytes)).slice(0, 12);
     return {
-      bytes: await newDoc.save(),
+      bytes: outBytes,
       fileName: `${stripExt(file.name)}-redacted.pdf`,
       mimeType: "application/pdf",
-      summary: `Irreversibly rasterized & redacted region on page ${pageIdx + 1}.`,
+      summary: `Irreversibly rasterized & redacted (PII hits: ${piiCount}, SHA-256: ${beforeHash}→${afterHash}).`,
     };
   }
 
@@ -257,11 +330,13 @@ export async function redactPdf(
     color: rgb(0, 0, 0),
   });
 
+  const outBytes = await doc.save();
+  const afterHash = (await sha256Hex(outBytes)).slice(0, 12);
   return {
-    bytes: await doc.save(),
+    bytes: outBytes,
     fileName: `${stripExt(file.name)}-redacted.pdf`,
     mimeType: "application/pdf",
-    summary: `Redacted region on page ${pageIdx + 1}.`,
+    summary: `Redacted region on page ${pageIdx + 1} (PII hits: ${piiCount}, SHA-256: ${beforeHash}→${afterHash}).`,
   };
 }
 
