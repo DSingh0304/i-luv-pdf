@@ -238,6 +238,63 @@ export async function signPdf(
   };
 }
 
+interface RedactionBoxOption {
+  page: number; // 1-based
+  x: number; // 0..100 %
+  y: number; // 0..100 % from top
+  w: number; // 0..100 %
+  h: number; // 0..100 %
+  label?: string;
+}
+
+function parseHexColor(hex: unknown): { css: string; r: number; g: number; b: number } {
+  const raw = String(hex ?? "#000000").trim();
+  const clean = raw.replace(/^#/, "");
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return {
+      css: `#${clean}`,
+      r: Number.parseInt(clean.slice(0, 2), 16) / 255,
+      g: Number.parseInt(clean.slice(2, 4), 16) / 255,
+      b: Number.parseInt(clean.slice(4, 6), 16) / 255,
+    };
+  }
+  return { css: "#000000", r: 0, g: 0, b: 0 };
+}
+
+function resolveRedactionBoxes(
+  options: Record<string, unknown>,
+  totalPages: number
+): RedactionBoxOption[] {
+  if (Array.isArray(options.boxes) && options.boxes.length > 0) {
+    return options.boxes
+      .map((item) => item as Partial<RedactionBoxOption>)
+      .filter(
+        (b) =>
+          typeof b.x === "number" &&
+          typeof b.y === "number" &&
+          typeof b.w === "number" &&
+          typeof b.h === "number"
+      )
+      .map((b) => ({
+        page: Math.min(totalPages, Math.max(1, Math.round(b.page ?? 1))),
+        x: Math.max(0, Math.min(100, b.x!)),
+        y: Math.max(0, Math.min(100, b.y!)),
+        w: Math.max(0.5, Math.min(100, b.w!)),
+        h: Math.max(0.5, Math.min(100, b.h!)),
+        label: typeof b.label === "string" ? b.label : undefined,
+      }));
+  }
+
+  const pageNum = Math.min(
+    totalPages,
+    Math.max(1, Number(options.page ?? 1))
+  );
+  const [xPct, yPct, wPct, hPct] = String(options.box ?? "10,10,80,15")
+    .split(",")
+    .map((n) => Math.max(0, Math.min(100, Number.parseFloat(n.trim()) || 0)));
+  return [{ page: pageNum, x: xPct, y: yPct, w: wPct, h: hPct }];
+}
+
 export async function redactPdf(
   files: InputFilePayload[],
   options: Record<string, unknown>
@@ -246,13 +303,14 @@ export async function redactPdf(
   const doc = await loadPdfSafe(file.bytes);
   const pages = doc.getPages();
   const autoDetectPii = Boolean(options.autoDetectPii);
-  const pageIdx = Math.min(
-    pages.length - 1,
-    Math.max(0, Number(options.page ?? 1) - 1)
-  );
-  const [xPct, yPct, wPct, hPct] = String(options.box ?? "10,10,80,15")
-    .split(",")
-    .map((n) => Math.max(0, Math.min(100, Number.parseFloat(n.trim()) || 0)));
+  const boxes = resolveRedactionBoxes(options, pages.length);
+  const fillColor = parseHexColor(options.fillColor ?? "#000000");
+  const defaultLabel = String(options.labelText ?? "").trim();
+  const rasterScale = Math.min(2.5, Math.max(1, Number(options.rasterScale ?? 1.75)));
+  const isLightFill = fillColor.r * 0.299 + fillColor.g * 0.587 + fillColor.b * 0.114 > 0.6;
+  const labelCss = isLightFill ? "#181714" : "#FFFFFF";
+
+  const pagesWithBoxes = new Set(boxes.map((b) => b.page - 1));
 
   let piiCount = 0;
   if (autoDetectPii) {
@@ -276,23 +334,39 @@ export async function redactPdf(
     const newDoc = await PDFDocument.create();
 
     for (let i = 0; i < pages.length; i++) {
-      if (i === pageIdx || (autoDetectPii && piiCount > 0)) {
+      const pageBoxes = boxes.filter((b) => b.page - 1 === i);
+      if (pagesWithBoxes.has(i) || (autoDetectPii && piiCount > 0)) {
         const page = await pdf.getPage(i + 1);
-        const viewport = page.getViewport({ scale: 1.5 });
+        const viewport = page.getViewport({ scale: rasterScale });
         const canvas = document.createElement("canvas");
         canvas.width = viewport.width;
         canvas.height = viewport.height;
         const ctx = canvas.getContext("2d")!;
         await page.render({ canvas, canvasContext: ctx, viewport }).promise;
 
-        if (i === pageIdx) {
-          ctx.fillStyle = "#000000";
-          ctx.fillRect(
-            (xPct / 100) * canvas.width,
-            (yPct / 100) * canvas.height,
-            (wPct / 100) * canvas.width,
-            (hPct / 100) * canvas.height
-          );
+        for (const b of pageBoxes) {
+          const rx = (b.x / 100) * canvas.width;
+          const ry = (b.y / 100) * canvas.height;
+          const rw = (b.w / 100) * canvas.width;
+          const rh = (b.h / 100) * canvas.height;
+          ctx.fillStyle = fillColor.css;
+          ctx.fillRect(rx, ry, rw, rh);
+
+          if (isLightFill) {
+            ctx.strokeStyle = "#94A3B8";
+            ctx.lineWidth = Math.max(1, rasterScale);
+            ctx.strokeRect(rx, ry, rw, rh);
+          }
+
+          const stamp = (b.label ?? defaultLabel).trim();
+          if (stamp && rw > 24 && rh > 12) {
+            ctx.fillStyle = labelCss;
+            const fontPx = Math.max(9, Math.min(rh * 0.55, 16 * rasterScale));
+            ctx.font = `600 ${fontPx}px ui-monospace, monospace`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(stamp, rx + rw / 2, ry + rh / 2, rw - 6);
+          }
         }
 
         const pngDataUrl = canvas.toDataURL("image/png");
@@ -315,20 +389,22 @@ export async function redactPdf(
       bytes: outBytes,
       fileName: `${stripExt(file.name)}-redacted.pdf`,
       mimeType: "application/pdf",
-      summary: `Irreversibly rasterized & redacted (PII hits: ${piiCount}, SHA-256: ${beforeHash}→${afterHash}).`,
+      summary: `Irreversibly redacted ${boxes.length} region(s) across ${pagesWithBoxes.size} page(s) (PII hits: ${piiCount}, SHA-256: ${beforeHash}→${afterHash}).`,
     };
   }
 
-  // Node/test fallback: draw opaque redaction box
-  const target = pages[pageIdx];
-  const { width, height } = target.getSize();
-  target.drawRectangle({
-    x: (xPct / 100) * width,
-    y: height - ((yPct + hPct) / 100) * height,
-    width: (wPct / 100) * width,
-    height: (hPct / 100) * height,
-    color: rgb(0, 0, 0),
-  });
+  // Node/test fallback: draw opaque redaction boxes
+  for (const b of boxes) {
+    const target = pages[b.page - 1];
+    const { width, height } = target.getSize();
+    target.drawRectangle({
+      x: (b.x / 100) * width,
+      y: height - ((b.y + b.h) / 100) * height,
+      width: (b.w / 100) * width,
+      height: (b.h / 100) * height,
+      color: rgb(fillColor.r, fillColor.g, fillColor.b),
+    });
+  }
 
   const outBytes = await doc.save();
   const afterHash = (await sha256Hex(outBytes)).slice(0, 12);
@@ -336,7 +412,7 @@ export async function redactPdf(
     bytes: outBytes,
     fileName: `${stripExt(file.name)}-redacted.pdf`,
     mimeType: "application/pdf",
-    summary: `Redacted region on page ${pageIdx + 1} (PII hits: ${piiCount}, SHA-256: ${beforeHash}→${afterHash}).`,
+    summary: `Redacted ${boxes.length} region(s) (PII hits: ${piiCount}, SHA-256: ${beforeHash}→${afterHash}).`,
   };
 }
 

@@ -1,46 +1,42 @@
-import type { Metadata } from "next";
-import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Instrument_Sans, JetBrains_Mono } from "next/font/google";
 import type { ReactNode } from "react";
-import { AppShell } from "@/components/layout/AppShell";
 import "./globals.css";
 
-const jakarta = Plus_Jakarta_Sans({
+const instrumentSans = Instrument_Sans({
   subsets: ["latin"],
-  weight: ["500", "600", "700", "800"],
-  variable: "--font-jakarta",
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-sans",
+  display: "swap",
 });
 
-const inter = Inter({
+const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
   weight: ["400", "500", "600"],
-  variable: "--font-inter",
-});
-
-const mono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500"],
   variable: "--font-mono",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: {
-    default: "I-Luv-PDF — Fast, Privacy-First PDF Tools",
-    template: "%s | I-Luv-PDF",
-  },
+  title: "I-Luv-PDF",
   description:
-    "28 free PDF tools powered by browser WebAssembly and Cloudflare Serverless. Merge, split, compress, convert, OCR, sign, and edit PDFs with zero clutter.",
+    "Fast, distraction-free AI PDF workspace and manual PDF utility suite running privately in your browser.",
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f6f5f1" },
+    { media: "(prefers-color-scheme: dark)", color: "#111110" },
+  ],
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
       lang="en"
-      suppressHydrationWarning
-      className={`${jakarta.variable} ${inter.variable} ${mono.variable}`}
+      className={`${instrumentSans.variable} ${jetbrainsMono.variable}`}
     >
-      <body>
-        <AppShell>{children}</AppShell>
-      </body>
+      <body className="min-h-dvh antialiased">{children}</body>
     </html>
   );
 }

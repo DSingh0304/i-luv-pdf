@@ -95,7 +95,14 @@ export async function applyPlannedActions(
   let lastOutput = state.currentOutput;
 
   for (const action of actions) {
-    const out = await processTool(action.toolSlug, currentInputs, action.options);
+    const stepInputs =
+      nextTrail.length === 0 &&
+      (action.toolSlug === "merge-pdf" || action.toolSlug === "compare-pdf") &&
+      state.originalFiles.length >= 2
+        ? state.originalFiles
+        : currentInputs;
+
+    const out = await processTool(action.toolSlug, stepInputs, action.options);
     nextTrail.push({
       id: action.id,
       toolSlug: action.toolSlug,

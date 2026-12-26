@@ -1,5 +1,5 @@
-import { HomeClient } from "@/components/tools/HomeClient";
+import { WorkspaceApp } from "@/components/WorkspaceApp";
 
 export default function HomePage() {
-  return <HomeClient />;
+  return <WorkspaceApp />;
 }
