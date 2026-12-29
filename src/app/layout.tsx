@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Instrument_Sans, JetBrains_Mono } from "next/font/google";
 import type { ReactNode } from "react";
+import { ConsentBanner } from "@/components/ui/ConsentBanner";
 import "./globals.css";
 
 const instrumentSans = Instrument_Sans({
@@ -25,7 +26,7 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f6f5f1" },
+    { media: "(prefers-color-scheme: light)", color: "#f2f5f1" },
     { media: "(prefers-color-scheme: dark)", color: "#111110" },
   ],
 };
@@ -36,7 +37,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       lang="en"
       className={`${instrumentSans.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="min-h-dvh antialiased">{children}</body>
+      <body className="min-h-dvh antialiased">
+        {children}
+        <ConsentBanner />
+      </body>
     </html>
   );
 }
