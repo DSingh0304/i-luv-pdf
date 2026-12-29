@@ -5,10 +5,13 @@ export default tseslint.config(
   {
     ignores: [
       ".next/**",
+      ".open-next/**",
+      ".wrangler/**",
       "node_modules/**",
       "out/**",
       "dist/**",
       "public/wasm/**",
+      "cloudflare-env.d.ts",
       "next-env.d.ts",
     ],
   },

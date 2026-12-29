@@ -2,21 +2,24 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "i-luv-pdf",
   "main": ".open-next/worker.js",
-  "compatibility_date": "2025-03-01",
+  "compatibility_date": "2026-12-29",
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "upload_source_maps": true,
+  "routes": [
+    {
+      "pattern": "pdfs.ysinghc.in",
+      "custom_domain": true
+    }
+  ],
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
   }
-  // Uncomment after creating bindings in Cloudflare Dashboard:
-  // "r2_buckets": [
-  //   { "binding": "EPHEMERAL_PDF_BUCKET", "bucket_name": "iluvpdf-ephemeral" }
-  // ],
-  // "kv_namespaces": [
-  //   { "binding": "JOB_CACHE_KV", "id": "<YOUR_KV_NAMESPACE_ID>" }
-  // ],
-  // "browser": { "binding": "MYBROWSER" }
 }

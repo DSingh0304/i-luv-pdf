@@ -1,13 +1,12 @@
 # Dependencies
 node_modules/
 .pnpm-store/
-__pycache__/
-*.py[cod]
-.venv/
-venv/
 
 # Build & Framework outputs
 .next/
+.open-next/
+.wrangler/
+cloudflare-env.d.ts
 next-env.d.ts
 out/
 dist/
@@ -24,7 +23,6 @@ build/
 coverage/
 playwright-report/
 test-results/
-.pytest_cache/
 
 # Logs & OS
 *.log
