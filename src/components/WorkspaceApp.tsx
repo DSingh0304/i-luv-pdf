@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Coffee, Sparkles, Wrench } from "lucide-react";
 import { AiMode } from "./ai/AiMode";
 import { ManualMode } from "./manual/ManualMode";
 import { AdPlaceholder } from "./ui/AdPlaceholder";
+import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 
 type WorkspaceMode = "ai" | "manual";
 
@@ -114,22 +116,25 @@ export function WorkspaceApp() {
           </button>
         </div>
 
-        {/* Right: Tasteful Buy Me a Coffee button */}
-        <a
-          href={bmcUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all hover:opacity-90 active:scale-[0.98]"
-          style={{
-            backgroundColor: "var(--bmc-bg)",
-            borderColor: "var(--bmc-border)",
-            color: "var(--bmc-fg)",
-          }}
-          aria-label="Buy Me a Coffee"
-        >
-          <Coffee className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Buy Me a Coffee</span>
-        </a>
+        {/* Right: Theme Picker + Tasteful Buy Me a Coffee button */}
+        <div className="flex shrink-0 items-center gap-2">
+          <ThemeSwitcher />
+          <a
+            href={bmcUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all hover:opacity-90 active:scale-[0.98]"
+            style={{
+              backgroundColor: "var(--bmc-bg)",
+              borderColor: "var(--bmc-border)",
+              color: "var(--bmc-fg)",
+            }}
+            aria-label="Buy Me a Coffee"
+          >
+            <Coffee className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Buy Me a Coffee</span>
+          </a>
+        </div>
       </header>
 
       {/* Main stage — uses full 16:9 desktop width efficiently */}
@@ -161,10 +166,23 @@ export function WorkspaceApp() {
         </div>
       </div>
 
-      {/* Slim bottom advertisement banner (CLS-safe) */}
-      <div className="flex shrink-0 items-center justify-center px-4 pb-2.5">
+      {/* Slim bottom advertisement banner (CLS-safe) + AdSense-required footer links */}
+      <footer className="flex shrink-0 flex-col items-center justify-center gap-1.5 px-4 pb-2.5">
         <AdPlaceholder slotId="bottom-banner" variant="banner" />
-      </div>
+        <nav
+          aria-label="Legal and info"
+          className="flex flex-wrap items-center justify-center gap-3 text-[11px]"
+          style={{ color: "var(--text-muted)" }}
+        >
+          <Link href="/about" className="hover:underline">About</Link>
+          <span aria-hidden="true">·</span>
+          <Link href="/privacy" className="hover:underline">Privacy Policy</Link>
+          <span aria-hidden="true">·</span>
+          <Link href="/terms" className="hover:underline">Terms</Link>
+          <span aria-hidden="true">·</span>
+          <Link href="/contact" className="hover:underline">Contact</Link>
+        </nav>
+      </footer>
     </div>
   );
 }
