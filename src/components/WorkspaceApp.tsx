@@ -10,7 +10,7 @@ type WorkspaceMode = "ai" | "manual";
 
 export function WorkspaceApp() {
   const [mode, setMode] = useState<WorkspaceMode>("ai");
-  const bmcHandle = process.env.NEXT_PUBLIC_BMC_HANDLE || "iluvpdf";
+  const bmcHandle = process.env.NEXT_PUBLIC_BMC_HANDLE || "ysinghc";
   const bmcUrl = `https://www.buymeacoffee.com/${bmcHandle}`;
 
   return (
