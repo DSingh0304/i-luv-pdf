@@ -17,10 +17,15 @@ import {
   X,
 } from "lucide-react";
 import {
+  buildActiveEditorFiles,
+  maskSensitiveOptions,
+} from "@/lib/ai/editor-handoff";
+import {
   buildClarificationSpec,
   type ClarificationReply,
   type OrchestrationResponse,
 } from "@/lib/ai/orchestrator";
+import type { EditablePlannedAction } from "./ChatToolEditorCard";
 import type { PlannedToolAction } from "@/lib/ai/planner";
 import {
   createDownloadUrl,
@@ -836,6 +841,71 @@ export function AiMode() {
     }
   };
 
+  const handleExecuteEditedActions = async (
+    editedActions: EditablePlannedAction[],
+    sourceId: string,
+    kind: "clarification" | "confirmation"
+  ) => {
+    if (busy || pdfs.length === 0 || editedActions.length === 0) return;
+
+    if (kind === "clarification") {
+      setPendingClarification(null);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.clarification?.id === sourceId
+            ? {
+                ...m,
+                clarification: {
+                  ...m.clarification,
+                  resolved: "answered",
+                  answerDisplay: editedActions
+                    .map((a) => `${a.toolSlug} ${JSON.stringify(maskSensitiveOptions(a.options))}`)
+                    .join("; "),
+                },
+              }
+            : m
+        )
+      );
+    } else {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.confirmation?.id === sourceId
+            ? { ...m, confirmation: { ...m.confirmation, resolved: "confirmed" } }
+            : m
+        )
+      );
+    }
+
+    setBusy(true);
+    setThinkingLabel("Executing visual editor plan...");
+    try {
+      const planned: PlannedToolAction[] = editedActions.map((a) => ({
+        id: a.id,
+        toolSlug: a.toolSlug,
+        label: a.label,
+        reason: "Customized in inline visual studio",
+        options: a.options,
+      }));
+      await executeActions(planned, "visual-editor");
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Visual editor execution failed.";
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId("msg"),
+          role: "assistant",
+          content: msg,
+          timestamp: formatTime(new Date()),
+          isError: true,
+        },
+      ]);
+    } finally {
+      setBusy(false);
+      setThinkingLabel("");
+    }
+  };
+
   const handleConfirmAction = async (confirmation: PendingConfirmation) => {
     if (busy) return;
     setMessages((prev) =>
@@ -1212,6 +1282,12 @@ export function AiMode() {
           thinkingLabel={thinkingLabel}
           suggestions={suggestions}
           onPickSuggestion={(q) => void handleSend(q)}
+          getFilesForTool={(slug) =>
+            buildActiveEditorFiles(pdfs, currentOutput, slug)
+          }
+          onExecuteEditedActions={(acts, sid, kind) =>
+            void handleExecuteEditedActions(acts, sid, kind)
+          }
           onConfirmAction={(c) => void handleConfirmAction(c)}
           onCancelAction={handleCancelAction}
           onSubmitClarification={(item, ans) =>

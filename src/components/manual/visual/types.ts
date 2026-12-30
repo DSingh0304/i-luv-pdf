@@ -7,4 +7,5 @@ export interface VisualToolEditorProps {
   onFilesChange: (next: DropzoneFileItem[]) => void;
   options: Record<string, unknown>;
   onOptionsChange: (next: Record<string, unknown>) => void;
+  compact?: boolean;
 }

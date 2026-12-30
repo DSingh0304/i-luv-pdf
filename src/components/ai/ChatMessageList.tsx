@@ -10,6 +10,12 @@ import {
 } from "lucide-react";
 import type { ClarificationSpec } from "@/lib/ai/orchestrator";
 import { formatBytes } from "@/lib/file-validation";
+import { getToolBySlug } from "@/lib/tools/registry";
+import type { DropzoneFileItem } from "../ui/FileDropzone";
+import {
+  ChatToolEditorCard,
+  type EditablePlannedAction,
+} from "./ChatToolEditorCard";
 
 export interface ChatAttachment {
   fileName: string;
@@ -61,6 +67,12 @@ interface ChatMessageListProps {
   thinkingLabel?: string;
   suggestions: string[];
   onPickSuggestion: (prompt: string) => void;
+  getFilesForTool?: (toolSlug: string) => DropzoneFileItem[];
+  onExecuteEditedActions?: (
+    actions: EditablePlannedAction[],
+    sourceId: string,
+    kind: "clarification" | "confirmation"
+  ) => void;
   onConfirmAction?: (confirmation: PendingConfirmation) => void;
   onCancelAction?: (confirmation: PendingConfirmation) => void;
   onSubmitClarification?: (clarification: PendingClarification, answer: string) => void;
@@ -210,6 +222,8 @@ export function ChatMessageList({
   thinkingLabel,
   suggestions,
   onPickSuggestion,
+  getFilesForTool,
+  onExecuteEditedActions,
   onConfirmAction,
   onCancelAction,
   onSubmitClarification,
@@ -285,71 +299,118 @@ export function ChatMessageList({
                   </div>
                 </div>
 
-                {msg.clarification && (
-                  <ClarificationCard
-                    item={msg.clarification}
-                    busy={thinking}
-                    onSubmit={(item, ans) => onSubmitClarification?.(item, ans)}
-                    onCancel={(item) => onCancelClarification?.(item)}
-                  />
-                )}
+                {msg.clarification &&
+                  (!msg.clarification.resolved &&
+                  msg.clarification.spec.toolSlug &&
+                  getToolBySlug(msg.clarification.spec.toolSlug) &&
+                  getFilesForTool &&
+                  onExecuteEditedActions ? (
+                    <ChatToolEditorCard
+                      mode="clarification"
+                      hintText={msg.clarification.spec.question}
+                      missingParam={msg.clarification.spec.missingParam}
+                      initialActions={[
+                        {
+                          id: msg.clarification.id,
+                          toolSlug: msg.clarification.spec.toolSlug,
+                          label: msg.clarification.spec.toolSlug,
+                          options: {},
+                        },
+                      ]}
+                      getFilesForTool={getFilesForTool}
+                      busy={thinking}
+                      onExecute={(edited) =>
+                        onExecuteEditedActions(
+                          edited,
+                          msg.clarification!.id,
+                          "clarification"
+                        )
+                      }
+                      onCancel={() => onCancelClarification?.(msg.clarification!)}
+                    />
+                  ) : (
+                    <ClarificationCard
+                      item={msg.clarification}
+                      busy={thinking}
+                      onSubmit={(item, ans) => onSubmitClarification?.(item, ans)}
+                      onCancel={(item) => onCancelClarification?.(item)}
+                    />
+                  ))}
 
-                {msg.confirmation && !msg.confirmation.resolved && (
-                  <div
-                    className="space-y-2.5 rounded-xl border p-3 text-xs"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--status-run-border)",
-                    }}
-                  >
-                    <p style={{ color: "var(--text-primary)" }}>
-                      {msg.confirmation.reason}
-                    </p>
-                    <pre
-                      className="overflow-x-auto rounded-lg border px-2 py-1.5 font-mono text-[10px]"
+                {msg.confirmation &&
+                  !msg.confirmation.resolved &&
+                  (getFilesForTool && onExecuteEditedActions ? (
+                    <ChatToolEditorCard
+                      mode="confirmation"
+                      hintText={msg.confirmation.reason}
+                      initialActions={msg.confirmation.actions}
+                      getFilesForTool={getFilesForTool}
+                      busy={thinking}
+                      onExecute={(edited) =>
+                        onExecuteEditedActions(
+                          edited,
+                          msg.confirmation!.id,
+                          "confirmation"
+                        )
+                      }
+                      onCancel={() => onCancelAction?.(msg.confirmation!)}
+                    />
+                  ) : (
+                    <div
+                      className="space-y-2.5 rounded-xl border p-3 text-xs"
                       style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--status-run-border)",
                       }}
                     >
-                      {JSON.stringify(
-                        msg.confirmation.actions.map((a) => ({
-                          tool: a.toolSlug,
-                          options: a.options,
-                        })),
-                        null,
-                        2
-                      )}
-                    </pre>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={thinking}
-                        onClick={() => onConfirmAction?.(msg.confirmation!)}
-                        className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-40"
+                      <p style={{ color: "var(--text-primary)" }}>
+                        {msg.confirmation.reason}
+                      </p>
+                      <pre
+                        className="overflow-x-auto rounded-lg border px-2 py-1.5 font-mono text-[10px]"
                         style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        Confirm & Execute
-                      </button>
-                      <button
-                        type="button"
-                        disabled={thinking}
-                        onClick={() => onCancelAction?.(msg.confirmation!)}
-                        className="rounded-lg border px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-80 disabled:opacity-40"
-                        style={{
-                          borderColor: "var(--border-strong)",
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
                           color: "var(--text-secondary)",
                         }}
                       >
-                        Cancel
-                      </button>
+                        {JSON.stringify(
+                          msg.confirmation.actions.map((a) => ({
+                            tool: a.toolSlug,
+                            options: a.options,
+                          })),
+                          null,
+                          2
+                        )}
+                      </pre>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={thinking}
+                          onClick={() => onConfirmAction?.(msg.confirmation!)}
+                          className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-40"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          Confirm & Execute
+                        </button>
+                        <button
+                          type="button"
+                          disabled={thinking}
+                          onClick={() => onCancelAction?.(msg.confirmation!)}
+                          className="rounded-lg border px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-80 disabled:opacity-40"
+                          style={{
+                            borderColor: "var(--border-strong)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  ))}
 
                 {msg.attachments && msg.attachments.length > 0 && (
                   <div className="space-y-2 pt-1">
