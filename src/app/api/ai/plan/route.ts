@@ -217,6 +217,13 @@ export async function POST(req: Request) {
       const revised = stripExportStepsFromPrompt(lastUserTurn.content);
       if (revised && revised !== lastUserTurn.content) {
         prompt = revised;
+      } else if (!revised) {
+        return NextResponse.json({
+          status: "no_match",
+          source: "conversation-memory",
+          actions: [],
+          retrievedTools: [],
+        } satisfies OrchestrationResponse);
       }
     }
   }
