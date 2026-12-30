@@ -183,7 +183,7 @@ export async function POST(req: Request) {
     if (bound.kind === "action") {
       const validation = reflexionValidateActions(
         [bound.action],
-        { pageCount, fileCount, skipPasswordGrounding: true },
+        { pageCount, fileCount, hasImages, skipPasswordGrounding: true },
         "clarified"
       );
       if (!validation.ok) {
@@ -483,7 +483,13 @@ export async function POST(req: Request) {
       const prefix = activeSource === "workers-ai" ? "cfai" : "llm";
       const validation = reflexionValidateActions(
         canon.actionCalls.slice(0, AI_LIMITS.maxActions),
-        { pageCount, fileCount, userPrompt: prompt, skipPasswordGrounding: isClarifiedAnswer },
+        {
+          pageCount,
+          fileCount,
+          hasImages,
+          userPrompt: prompt,
+          skipPasswordGrounding: isClarifiedAnswer,
+        },
         prefix
       );
 
@@ -626,7 +632,7 @@ export async function POST(req: Request) {
       reason: a.reason,
       options: a.options,
     })),
-    { pageCount, fileCount },
+    { pageCount, fileCount, hasImages },
     "local"
   );
 

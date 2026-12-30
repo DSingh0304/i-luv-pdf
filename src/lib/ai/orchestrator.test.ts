@@ -541,4 +541,68 @@ describe("BM25 ToolRAG Retrieval Benchmark across all 29 tools", () => {
     expect(res.names).toContain("add-watermark");
     expect(res.observation).toContain('"text"');
   });
+
+  it("rejects generic 'watermark' text and normalizes hallucinated pages on 'watermark my pdf'", () => {
+    const res = reflexionValidateActions(
+      [
+        {
+          toolSlug: "add-watermark",
+          label: "Watermark",
+          reason: "Test",
+          options: { text: "watermark", pages: "4" },
+        },
+      ],
+      { pageCount: 4, fileCount: 1, userPrompt: "watermark my pdf" },
+      "test"
+    );
+    expect(res.ok).toBe(false);
+    expect(res.clarificationTool).toBe("add-watermark");
+    expect(res.clarificationParam).toBe("text");
+
+    const quoted = reflexionValidateActions(
+      [
+        {
+          toolSlug: "add-watermark",
+          label: "Watermark",
+          reason: "Test",
+          options: { text: "watermark", pages: "4" },
+        },
+      ],
+      { pageCount: 4, fileCount: 1, userPrompt: 'add "watermark" to my pdf' },
+      "test"
+    );
+    expect(quoted.ok).toBe(true);
+    expect(quoted.validatedActions[0].options.pages).toBe("all");
+  });
+
+  it("strips hallucinated page from redact-pdf when user specifies only terms", () => {
+    const res = reflexionValidateActions(
+      [
+        {
+          toolSlug: "redact-pdf",
+          label: "Redact",
+          reason: "Test",
+          options: { page: 4, terms: ["recursion"] },
+        },
+      ],
+      { pageCount: 4, fileCount: 1, userPrompt: "redact recursion from this pdf" },
+      "test"
+    );
+    expect(res.ok).toBe(true);
+    expect(res.validatedActions[0].options.terms).toEqual(["recursion"]);
+    expect(res.validatedActions[0].options.page).toBeUndefined();
+  });
+
+  it("strips hallucinated jpg-to-pdf when session has no images and pdf-to-word is planned", () => {
+    const res = reflexionValidateActions(
+      [
+        { toolSlug: "jpg-to-pdf", label: "JPG to PDF", reason: "Hallucinated", options: {} },
+        { toolSlug: "pdf-to-word", label: "PDF to Word", reason: "Convert", options: {} },
+      ],
+      { pageCount: 3, fileCount: 1, hasImages: false, userPrompt: "convert to word" },
+      "test"
+    );
+    expect(res.ok).toBe(true);
+    expect(res.validatedActions.map((a) => a.toolSlug)).toEqual(["pdf-to-word"]);
+  });
 });
