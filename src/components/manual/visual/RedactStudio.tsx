@@ -65,7 +65,26 @@ export function RedactStudio({
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
 
-  const [boxes, setBoxes] = useState<RedactionBox[]>([]);
+  const [boxes, setBoxes] = useState<RedactionBox[]>(() => {
+    if (!Array.isArray(options.boxes)) return [];
+    return options.boxes
+      .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === "object"))
+      .map((b) => ({
+        id: makeBoxId(),
+        page: Number(b.page ?? 1),
+        x: Number(b.x ?? 10),
+        y: Number(b.y ?? 10),
+        w: Number(b.w ?? 20),
+        h: Number(b.h ?? 8),
+        label: typeof b.label === "string" ? b.label : undefined,
+      }));
+  });
+  const [terms, setTerms] = useState<string[]>(() =>
+    Array.isArray(options.terms)
+      ? options.terms.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+      : []
+  );
+  const [termInput, setTermInput] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [fillColor, setFillColor] = useState<string>(
     String(options.fillColor ?? "#000000")
@@ -353,6 +372,76 @@ export function RedactStudio({
           borderColor: "var(--border-subtle)",
         }}
       >
+        {/* AI / User Term-Based Redaction Bar */}
+        <div
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 text-xs"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <span className="font-semibold" style={{ color: "var(--text-secondary)" }}>
+            Redact Terms:
+          </span>
+          {terms.map((t) => (
+            <span
+              key={t}
+              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px]"
+              style={{
+                backgroundColor: "var(--status-err-bg)",
+                borderColor: "var(--status-err-border)",
+                color: "var(--status-err)",
+              }}
+            >
+              <span>{t}</span>
+              <button
+                type="button"
+                aria-label={`Remove term ${t}`}
+                onClick={() => {
+                  const nextTerms = terms.filter((item) => item !== t);
+                  setTerms(nextTerms);
+                  onOptionsChange({ ...options, terms: nextTerms });
+                }}
+                className="hover:opacity-70"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const clean = termInput.trim();
+              if (!clean || terms.includes(clean)) return;
+              const nextTerms = [...terms, clean];
+              setTerms(nextTerms);
+              setTermInput("");
+              onOptionsChange({ ...options, terms: nextTerms });
+            }}
+            className="flex items-center gap-1.5"
+          >
+            <input
+              type="text"
+              value={termInput}
+              onChange={(e) => setTermInput(e.target.value)}
+              placeholder="Add word/term..."
+              className="w-32 rounded-lg border px-2 py-1 text-[11px] outline-none"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-strong)",
+              }}
+            />
+            <button
+              type="submit"
+              disabled={!termInput.trim()}
+              className="rounded-lg border px-2 py-1 text-[11px] font-semibold disabled:opacity-40"
+              style={{ borderColor: "var(--border-strong)" }}
+            >
+              Add
+            </button>
+          </form>
+        </div>
+
         {/* Stage Toolbar */}
         <div
           className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-4 py-2.5"
