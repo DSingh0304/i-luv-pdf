@@ -143,31 +143,9 @@ export function stripExt(name: string): string {
   return name.replace(/\.[^.]+$/, "");
 }
 
-export function ensurePromiseTry(): void {
-  if (typeof (Promise as { try?: unknown }).try !== "function") {
-    Object.defineProperty(Promise, "try", {
-      configurable: true,
-      writable: true,
-      value<T, A extends unknown[]>(
-        fn: (...args: A) => T | PromiseLike<T>,
-        ...args: A
-      ): Promise<T> {
-        return new Promise<T>((resolve, reject) => {
-          try {
-            resolve(fn(...args));
-          } catch (err) {
-            reject(err);
-          }
-        });
-      },
-    });
-  }
-}
-
 export async function extractTextByPage(
   bytes: Uint8Array
 ): Promise<string[]> {
-  ensurePromiseTry();
   const pdfjs = await import("pdfjs-dist");
   if (typeof window !== "undefined" && pdfjs.GlobalWorkerOptions) {
     pdfjs.GlobalWorkerOptions.workerSrc = "/wasm/pdf.worker.min.mjs";

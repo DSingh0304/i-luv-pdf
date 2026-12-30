@@ -5,7 +5,7 @@ import { PDFDocument } from "pdf-lib";
 import PptxGenJS from "pptxgenjs";
 import * as XLSX from "xlsx";
 import { PdfToolError, type InputFilePayload, type PdfProcessOutput } from "../tools/types";
-import { ensurePromiseTry, extractTextByPage, loadPdfSafe, renderLinesToPdf, stripExt } from "./utils";
+import { extractTextByPage, loadPdfSafe, renderLinesToPdf, stripExt } from "./utils";
 
 export async function pdfToJpg(
   files: InputFilePayload[],
@@ -130,7 +130,6 @@ export async function pdfToExcel(
   files: InputFilePayload[]
 ): Promise<PdfProcessOutput> {
   const file = files[0];
-  ensurePromiseTry();
   const pdfjs = await import("pdfjs-dist");
   if (typeof window !== "undefined" && pdfjs.GlobalWorkerOptions) {
     pdfjs.GlobalWorkerOptions.workerSrc = "/wasm/pdf.worker.min.mjs";

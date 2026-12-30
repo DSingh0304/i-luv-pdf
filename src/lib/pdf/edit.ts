@@ -1,6 +1,6 @@
 import { degrees, rgb, StandardFonts } from "pdf-lib";
 import { PdfToolError, type InputFilePayload, type PdfProcessOutput } from "../tools/types";
-import { ensurePromiseTry, loadPdfSafe, parsePageSpec, stripExt } from "./utils";
+import { loadPdfSafe, parsePageSpec, stripExt } from "./utils";
 
 export async function rotatePdf(
   files: InputFilePayload[],
@@ -400,7 +400,6 @@ export async function editPdf(
       throw new PdfToolError("EMPTY_FIND_TEXT", "findText cannot be empty.");
     }
     const font = await doc.embedFont(StandardFonts.Helvetica);
-    ensurePromiseTry();
     const pdfjs = await import("pdfjs-dist");
     if (typeof window !== "undefined" && pdfjs.GlobalWorkerOptions) {
       pdfjs.GlobalWorkerOptions.workerSrc = "/wasm/pdf.worker.min.mjs";
