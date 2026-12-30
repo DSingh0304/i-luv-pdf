@@ -620,4 +620,20 @@ describe("BM25 ToolRAG Retrieval Benchmark across all 29 tools", () => {
     expect(res.ok).toBe(true);
     expect(res.validatedActions.map((a) => a.toolSlug)).toEqual(["pdf-to-word"]);
   });
+
+  it("strips export tools when user explicitly asks to keep as PDF / not convert", () => {
+    const res = reflexionValidateActions(
+      [
+        { toolSlug: "pdf-to-word", label: "PDF to Word", reason: "Convert", options: {} },
+      ],
+      {
+        pageCount: 4,
+        fileCount: 1,
+        userPrompt: "keep it as pdf, don't convert to word",
+      },
+      "test"
+    );
+    expect(res.ok).toBe(true);
+    expect(res.validatedActions).toEqual([]);
+  });
 });

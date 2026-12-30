@@ -697,11 +697,22 @@ export function reflexionValidateActions(
   const validated: PlannedToolAction[] = [];
 
   // Strip hallucinated jpg-to-pdf / scan-to-pdf when session has no images and other PDF actions exist
-  const filteredCalls =
+  let filteredCalls =
     ctx.hasImages === false &&
     actionCalls.some((c) => c.toolSlug !== "jpg-to-pdf" && c.toolSlug !== "scan-to-pdf")
       ? actionCalls.filter((c) => c.toolSlug !== "jpg-to-pdf" && c.toolSlug !== "scan-to-pdf")
       : actionCalls;
+
+  // Strip non-PDF export tools when user explicitly asks to keep as PDF / not convert
+  if (ctx.userPrompt && isKeepAsPdfCorrection(ctx.userPrompt)) {
+    const EXPORT_TOOLS = new Set([
+      "pdf-to-word",
+      "pdf-to-excel",
+      "pdf-to-powerpoint",
+      "pdf-to-jpg",
+    ]);
+    filteredCalls = filteredCalls.filter((c) => !EXPORT_TOOLS.has(c.toolSlug));
+  }
 
   for (let i = 0; i < filteredCalls.length; i++) {
     const call = filteredCalls[i];
