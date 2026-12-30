@@ -16,6 +16,19 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  "ai": {
+    "binding": "AI"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "i-luv-pdf-ai-guard",
+      "database_id": "7d3a68d4-4357-459f-923d-ef7eae3e88eb"
+    }
+  ],
+  "vars": {
+    "WORKERS_AI_MODEL": "@cf/ibm-granite/granite-4.0-h-micro"
+  },
   "observability": {
     "enabled": true,
     "traces": {

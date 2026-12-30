@@ -46,6 +46,18 @@ function makeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
+const MAX_PROMPT_CHARS = 400;
+
+function formatResetTimeDisplay(resetIso: string): string {
+  const date = new Date(resetIso);
+  if (Number.isNaN(date.getTime())) return resetIso;
+  const localStr = new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+  return `${localStr} (00:00 UTC)`;
+}
+
 export function AiMode() {
   const [pdfs, setPdfs] = useState<LoadedPdf[]>([]);
   const [sessionStarted, setSessionStarted] = useState(false);
@@ -56,6 +68,7 @@ export function AiMode() {
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [thinkingLabel, setThinkingLabel] = useState("");
+  const [quotaResetAt, setQuotaResetAt] = useState<string | null>(null);
 
   // Immutable v0-compatible execution state + rich audit log for UI
   const [currentOutput, setCurrentOutput] = useState<PdfProcessOutput | null>(null);
@@ -87,6 +100,20 @@ export function AiMode() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [mobileAuditOpen]);
+
+  // Automatically resume AI mode when the daily neuron reset time passes
+  useEffect(() => {
+    if (!quotaResetAt) return;
+    const msLeft = Date.parse(quotaResetAt) - Date.now();
+    if (!Number.isFinite(msLeft) || msLeft <= 0) {
+      setQuotaResetAt(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setQuotaResetAt(null), Math.min(msLeft, 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [quotaResetAt]);
+
+  const isQuotaPaused = quotaResetAt !== null;
 
   const trackUrl = (bytes: Uint8Array, mimeType: string) => {
     const url = createDownloadUrl(bytes, mimeType);
@@ -263,8 +290,8 @@ export function AiMode() {
   };
 
   const handleSend = async (rawPrompt?: string) => {
-    const text = (rawPrompt ?? prompt).trim();
-    if (!text || busy || pdfs.length === 0) return;
+    const text = (rawPrompt ?? prompt).trim().slice(0, MAX_PROMPT_CHARS);
+    if (!text || busy || isQuotaPaused || pdfs.length === 0) return;
 
     setPrompt("");
     setUploadError(null);
@@ -292,10 +319,18 @@ export function AiMode() {
       const data = (await res.json()) as {
         actions?: PlannedToolAction[];
         source?: string;
+        code?: string;
+        resetAt?: string;
         error?: string;
       };
 
       if (!res.ok) {
+        if (data.code === "AI_DAILY_QUOTA_EXCEEDED" && data.resetAt) {
+          setQuotaResetAt(data.resetAt);
+          throw new Error(
+            `Out of free tier AI usage. Please check back at ${formatResetTimeDisplay(data.resetAt)} when daily neurons reset. Manual Tools still work unlimited in your browser.`
+          );
+        }
         throw new Error(data.error || "Planning request failed.");
       }
 
@@ -793,6 +828,26 @@ export function AiMode() {
             borderColor: "var(--border-subtle)",
           }}
         >
+          {isQuotaPaused && quotaResetAt && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mx-auto mb-2.5 max-w-4xl rounded-xl border px-3.5 py-2.5 text-xs"
+              style={{
+                backgroundColor: "var(--status-err-bg)",
+                borderColor: "var(--status-err-border)",
+                color: "var(--status-err)",
+              }}
+            >
+              Out of free tier AI usage. Please check back at{" "}
+              <strong className="font-semibold">
+                {formatResetTimeDisplay(quotaResetAt)}
+              </strong>{" "}
+              when daily neurons reset. Manual Tools remain available unlimited
+              in your browser.
+            </div>
+          )}
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -802,21 +857,35 @@ export function AiMode() {
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-strong)",
+              opacity: isQuotaPaused ? 0.6 : 1,
             }}
           >
             <textarea
               rows={1}
+              maxLength={MAX_PROMPT_CHARS}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={onInputKeyDown}
-              disabled={busy}
-              placeholder="Ask to merge, remove pages, rotate, compress, watermark..."
+              disabled={busy || isQuotaPaused}
+              placeholder={
+                isQuotaPaused
+                  ? "AI paused until daily neurons reset..."
+                  : "Ask to merge, remove pages, rotate, compress, watermark..."
+              }
               aria-label="AI PDF prompt"
               className="max-h-28 min-h-[36px] flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-[var(--text-muted)]"
             />
+            {prompt.length >= MAX_PROMPT_CHARS - 100 && !isQuotaPaused && (
+              <span
+                className="shrink-0 self-center font-mono text-[10px]"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {prompt.length}/{MAX_PROMPT_CHARS}
+              </span>
+            )}
             <button
               type="submit"
-              disabled={!prompt.trim() || busy}
+              disabled={!prompt.trim() || busy || isQuotaPaused}
               aria-label="Send prompt"
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-35"
               style={{
