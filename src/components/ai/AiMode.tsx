@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -22,6 +23,7 @@ import {
 } from "@/lib/ai/editor-handoff";
 import {
   buildClarificationSpec,
+  buildVerifiedActionLabel,
   type ClarificationReply,
   type OrchestrationResponse,
 } from "@/lib/ai/orchestrator";
@@ -882,7 +884,7 @@ export function AiMode() {
       const planned: PlannedToolAction[] = editedActions.map((a) => ({
         id: a.id,
         toolSlug: a.toolSlug,
-        label: a.label,
+        label: buildVerifiedActionLabel(a.toolSlug, a.options, a.label),
         reason: "Customized in inline visual studio",
         options: a.options,
       }));
@@ -1063,6 +1065,11 @@ export function AiMode() {
       void handleSend();
     }
   };
+
+  const getFilesForTool = useCallback(
+    (slug: string) => buildActiveEditorFiles(pdfs, currentOutput, slug),
+    [pdfs, currentOutput]
+  );
 
   // ---------- STEP 1: Upload Gate ----------
   if (!sessionStarted) {
@@ -1282,9 +1289,7 @@ export function AiMode() {
           thinkingLabel={thinkingLabel}
           suggestions={suggestions}
           onPickSuggestion={(q) => void handleSend(q)}
-          getFilesForTool={(slug) =>
-            buildActiveEditorFiles(pdfs, currentOutput, slug)
-          }
+          getFilesForTool={getFilesForTool}
           onExecuteEditedActions={(acts, sid, kind) =>
             void handleExecuteEditedActions(acts, sid, kind)
           }

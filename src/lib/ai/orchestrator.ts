@@ -250,8 +250,70 @@ export interface ReflexionOutcome {
   clarification?: string;
   clarificationTool?: string;
   clarificationParam?: string;
+  groundingRejection?: string;
   validatedActions: PlannedToolAction[];
   dagReordered: boolean;
+}
+
+/**
+ * Single source of truth for human-readable verified action labels derived
+ * strictly from canonicalized options (never stale LLM text).
+ */
+export function buildVerifiedActionLabel(
+  toolSlug: string,
+  opts: Record<string, unknown>,
+  fallback?: string
+): string {
+  if (toolSlug === "add-watermark" && typeof opts.text === "string" && opts.text.trim()) {
+    return `Watermark "${opts.text}"`;
+  }
+  if (toolSlug === "remove-pages" && typeof opts.pages === "string" && opts.pages.trim()) {
+    return `Remove pages (${opts.pages})`;
+  }
+  if (toolSlug === "extract-pages" && typeof opts.pages === "string" && opts.pages.trim()) {
+    return `Extract pages (${opts.pages})`;
+  }
+  if (toolSlug === "organize-pdf") {
+    return opts.order === "reverse"
+      ? "Reverse pages"
+      : typeof opts.order === "string" && opts.order.trim()
+        ? `Reorder pages (${opts.order})`
+        : "Organize pages";
+  }
+  if (toolSlug === "split-pdf") {
+    if (opts.mode === "each_page") return "Split each page (ZIP)";
+    if (opts.mode === "every_n") return `Split every ${String(opts.everyN ?? 1)} page(s)`;
+    if (opts.mode === "ranges" && typeof opts.ranges === "string") {
+      return `Split range (${opts.ranges})`;
+    }
+    return "Split PDF";
+  }
+  if (toolSlug === "rotate-pdf") {
+    return `Rotate ${String(opts.angle ?? 90)}°`;
+  }
+  if (toolSlug === "protect-pdf") return "Protect PDF";
+  if (toolSlug === "unlock-pdf") return "Unlock PDF";
+  if (toolSlug === "crop-pdf" && opts.marginPt !== undefined) {
+    return `Crop ${String(opts.marginPt)}pt margins`;
+  }
+  if (toolSlug === "sign-pdf" && typeof opts.signerName === "string" && opts.signerName.trim()) {
+    return `Sign as "${opts.signerName}"`;
+  }
+  if (toolSlug === "redact-pdf") {
+    const terms = Array.isArray(opts.terms) ? opts.terms.map(String) : [];
+    return terms.length > 0
+      ? `Redact "${terms.join(", ")}"`
+      : opts.autoDetectPii
+        ? "Redact PII"
+        : "Redact region";
+  }
+  if (toolSlug === "pdf-to-word") return "Convert to Word (.docx)";
+  if (toolSlug === "pdf-to-excel") return "Convert to Excel (.xlsx)";
+  if (toolSlug === "pdf-to-powerpoint") return "Convert to PowerPoint (.pptx)";
+  if (toolSlug === "pdf-to-jpg") {
+    return `Export to ${String(opts.format ?? "jpeg").toUpperCase()} (ZIP)`;
+  }
+  return fallback || toolSlug;
 }
 
 /**
@@ -266,24 +328,317 @@ export function isPasswordGroundedInPrompt(
   const pw = password.trim();
   if (!pw) return false;
   const escaped = pw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // Must appear explicitly near a password/protect/encrypt/lock/secure/with/using keyword
   const patterns = [
     new RegExp(`\\b(?:password|pass|pwd|passcode|pin)\\s*(?:is|=|:|of)?\\s*["']?${escaped}["']?`, "i"),
-    new RegExp(`\\b(?:protect|encrypt|lock|secure)(?:\\s+(?:it|this|the|my|pdf|file|document)){0,3}\\s+(?:with|using|as|by)\\s+(?:password\\s+)?["']?${escaped}["']?`, "i"),
+    new RegExp(`\\b(?:protect|encrypt|lock|secure|unlock|decrypt)(?:\\s+(?:it|this|the|my|pdf|file|document)){0,3}\\s+(?:with|using|as|by)\\s+(?:password\\s+)?["']?${escaped}["']?`, "i"),
   ];
   return patterns.some((re) => re.test(userPrompt));
 }
 
+function isPageSpecGroundedInPrompt(
+  pageSpec: string,
+  userPrompt: string,
+  pageCount: number
+): boolean {
+  const spec = pageSpec.trim().toLowerCase();
+  const lower = userPrompt.toLowerCase();
+  if (!spec) return false;
+  if (spec === "all") return /\b(all|every)\s+pages?\b|\bentire\b|\bwhole\b/.test(lower);
+  if (spec === "odd") return /\bodd\b/.test(lower);
+  if (spec === "even") return /\beven\b/.test(lower);
+
+  const tokens = spec.split(",").map((t) => t.trim()).filter(Boolean);
+  if (tokens.length === 0) return false;
+
+  // Allow natural-language references matching document bounds (e.g. "last page" -> pageCount)
+  const hasFirst = /\bfirst\b/.test(lower);
+  const hasLast = /\blast\b/.test(lower);
+  const promptNumbers = new Set(
+    (lower.match(/\b\d+\b/g) ?? []).map((n) => Number.parseInt(n, 10))
+  );
+
+  for (const token of tokens) {
+    if (token.includes("-")) {
+      const [aStr, bStr] = token.split("-", 2);
+      const a = Number.parseInt(aStr, 10);
+      const b = Number.parseInt(bStr, 10);
+      if (Number.isNaN(a) || Number.isNaN(b)) return false;
+      const aGrounded = promptNumbers.has(a) || (hasFirst && a === 1) || (hasLast && pageCount > 0 && a === pageCount);
+      const bGrounded = promptNumbers.has(b) || (hasLast && pageCount > 0 && b === pageCount);
+      // Also allow "first N pages" (1-N) and "last N pages" ((total-N+1)-total)
+      const firstN = lower.match(/\bfirst\s+(\d+)\s+pages?\b/);
+      const lastN = lower.match(/\blast\s+(\d+)\s+pages?\b/);
+      const isFirstN = Boolean(firstN && a === 1 && b === Number.parseInt(firstN[1], 10));
+      const isLastN = Boolean(
+        lastN &&
+          pageCount > 0 &&
+          b === pageCount &&
+          a === Math.max(1, pageCount - Number.parseInt(lastN[1], 10) + 1)
+      );
+      if (!(aGrounded && bGrounded) && !isFirstN && !isLastN) return false;
+    } else {
+      const p = Number.parseInt(token, 10);
+      if (Number.isNaN(p)) return false;
+      const ok =
+        promptNumbers.has(p) ||
+        (hasFirst && p === 1) ||
+        (hasLast && pageCount > 0 && p === pageCount);
+      if (!ok) return false;
+    }
+  }
+  return true;
+}
+
+export interface GroundingCheckResult {
+  grounded: boolean;
+  missingParam?: string;
+  question?: string;
+  reason?: string;
+}
+
 /**
- * Pure structural, schema-strict, and environment-grounded Reflexion validator.
- * Rejects unknown option keys (e.g. `watermarkText` instead of `text`) so an LLM
- * or caller can NEVER silently drop user parameters and fall back to "CONFIDENTIAL".
+ * Universal Parameter-Grounding Invariant:
+ * Every required user-intent parameter emitted by an LLM MUST be grounded in
+ * the actual user prompt. If the model invents a parameter (e.g. pages:"odd"
+ * for "hey i want to remove some pages", text:"CONFIDENTIAL" for "watermark it",
+ * or password:"recursion" for "secure it"), block execution and return a
+ * clarification prompt that opens the tool's visual editor cleanly.
+ */
+export function checkParameterGrounding(
+  toolSlug: string,
+  opts: Record<string, unknown>,
+  userPrompt: string,
+  pageCount: number
+): GroundingCheckResult {
+  const lower = userPrompt.toLowerCase();
+
+  switch (toolSlug) {
+    case "remove-pages": {
+      const pages = typeof opts.pages === "string" ? opts.pages : "";
+      if (!isPageSpecGroundedInPrompt(pages, userPrompt, pageCount)) {
+        return {
+          grounded: false,
+          missingParam: "pages",
+          question: 'Which page(s) would you like to remove? Select them on the grid below or enter ranges (e.g., "2", "1,3-4", "odd", or "even").',
+          reason: `remove-pages.pages="${pages}" is not grounded in prompt`,
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "extract-pages": {
+      const pages = typeof opts.pages === "string" ? opts.pages : "";
+      if (!isPageSpecGroundedInPrompt(pages, userPrompt, pageCount)) {
+        return {
+          grounded: false,
+          missingParam: "pages",
+          question: 'Which page(s) would you like to extract/keep? Select them below or enter ranges (e.g., "1-3", "odd", or "last page").',
+          reason: `extract-pages.pages="${pages}" is not grounded in prompt`,
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "split-pdf": {
+      const mode = String(opts.mode ?? "");
+      if (mode === "each_page") {
+        if (!/\b(each|every)\s+page\b|\bindividual\b|\bseparate\s+pages?\b|\bburst\b/.test(lower)) {
+          return {
+            grounded: false,
+            missingParam: "mode",
+            question: "How would you like to split this PDF — each page separately, every N pages, or custom page ranges?",
+            reason: 'split-pdf.mode="each_page" is not grounded in prompt',
+          };
+        }
+        return { grounded: true };
+      }
+      if (mode === "every_n") {
+        const n = Number(opts.everyN ?? 0);
+        const hasN = n > 0 && new RegExp(`\\b${n}\\b`).test(lower);
+        if (!hasN) {
+          return {
+            grounded: false,
+            missingParam: "everyN",
+            question: "How many pages should be in each split file? Configure the split mode below.",
+            reason: `split-pdf.everyN=${String(opts.everyN)} is not grounded in prompt`,
+          };
+        }
+        return { grounded: true };
+      }
+      if (mode === "ranges") {
+        const ranges = typeof opts.ranges === "string" ? opts.ranges : "";
+        if (!isPageSpecGroundedInPrompt(ranges, userPrompt, pageCount)) {
+          return {
+            grounded: false,
+            missingParam: "ranges",
+            question: 'Which page ranges should I split? Select pages below or enter ranges (e.g., "1-3,5").',
+            reason: `split-pdf.ranges="${ranges}" is not grounded in prompt`,
+          };
+        }
+        return { grounded: true };
+      }
+      return {
+        grounded: false,
+        missingParam: "mode",
+        question: "How would you like to split this PDF — each page separately, every N pages, or custom page ranges?",
+        reason: `split-pdf.mode="${mode}" is missing/invalid`,
+      };
+    }
+
+    case "organize-pdf": {
+      const order = typeof opts.order === "string" ? opts.order.trim().toLowerCase() : "";
+      if (order === "reverse") {
+        if (!/\b(reverse|backwards?|flip\s+order|invert\s+order|last\s+to\s+first)\b/.test(lower)) {
+          return {
+            grounded: false,
+            missingParam: "order",
+            question: "How would you like to reorder the pages? Drag and arrange them below.",
+            reason: 'organize-pdf.order="reverse" is not grounded in prompt',
+          };
+        }
+        return { grounded: true };
+      }
+      const nums = order.split(",").map((s) => Number.parseInt(s.trim(), 10));
+      const allGrounded =
+        nums.length > 0 &&
+        nums.every((n) => Number.isInteger(n) && new RegExp(`\\b${n}\\b`).test(lower));
+      if (!allGrounded) {
+        return {
+          grounded: false,
+          missingParam: "order",
+          question: "How would you like to reorder the pages? Drag and arrange them below.",
+          reason: `organize-pdf.order="${order}" is not grounded in prompt`,
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "add-watermark": {
+      const text = typeof opts.text === "string" ? opts.text.trim() : "";
+      if (!text) return { grounded: true }; // Handled if imageDataUrl exists or schema check
+      if (!lower.includes(text.toLowerCase())) {
+        return {
+          grounded: false,
+          missingParam: "text",
+          question: "What exact text would you like to use for the watermark?",
+          reason: `add-watermark.text="${text}" is not grounded in prompt`,
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "protect-pdf": {
+      const pw = typeof opts.password === "string" ? opts.password : "";
+      if (!pw.trim() || !isPasswordGroundedInPrompt(pw, userPrompt)) {
+        return {
+          grounded: false,
+          missingParam: "password",
+          question: "What exact password should I use to protect this PDF?",
+          reason: "protect-pdf.password is not grounded in a password/protect clause",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "sign-pdf": {
+      const name = typeof opts.signerName === "string" ? opts.signerName.trim() : "";
+      if (!name || !lower.includes(name.toLowerCase())) {
+        return {
+          grounded: false,
+          missingParam: "signerName",
+          question: "What name or signature text should I stamp onto the PDF?",
+          reason: `sign-pdf.signerName="${name}" is not grounded in prompt`,
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "crop-pdf": {
+      const margin = opts.marginPt;
+      const numStr = margin !== undefined ? String(margin) : "";
+      if (!numStr || !new RegExp(`\\b${numStr.replace(".", "\\.")}\\b`).test(lower)) {
+        return {
+          grounded: false,
+          missingParam: "marginPt",
+          question: "How many points should I trim from the margins? Adjust the crop preview below.",
+          reason: `crop-pdf.marginPt=${numStr} is not grounded in prompt`,
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "redact-pdf": {
+      const terms = Array.isArray(opts.terms) ? opts.terms.map(String) : [];
+      const hasUngroundedTerm = terms.some((t) => !lower.includes(t.toLowerCase()));
+      if (hasUngroundedTerm) {
+        return {
+          grounded: false,
+          missingParam: "terms",
+          question: "Which exact word(s) or regions should I redact? Select them in the studio below.",
+          reason: "redact-pdf.terms contains value not grounded in prompt",
+        };
+      }
+      if (
+        opts.autoDetectPii === true &&
+        terms.length === 0 &&
+        !opts.box &&
+        !opts.boxes &&
+        !/\b(pii|email|emails|phone|phones|ssn|credit\s*card|card\s*number|sensitive|personal\s*(?:info|data))\b/.test(lower)
+      ) {
+        return {
+          grounded: false,
+          missingParam: "box",
+          question: "What should I redact — draw boxes below, enter exact words, or enable Auto-detect PII?",
+          reason: "redact-pdf.autoDetectPii=true is not grounded in prompt",
+        };
+      }
+      if (typeof opts.box === "string" && !opts.box.split(",").every((p) => lower.includes(p.trim()))) {
+        return {
+          grounded: false,
+          missingParam: "box",
+          question: "Draw the exact region(s) to redact on the page preview below.",
+          reason: `redact-pdf.box="${opts.box}" is not grounded in prompt`,
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "edit-pdf": {
+      if (typeof opts.findText === "string" && !lower.includes(opts.findText.toLowerCase())) {
+        return {
+          grounded: false,
+          missingParam: "findText",
+          question: "What exact text should I find and replace (or insert)?",
+          reason: `edit-pdf.findText="${opts.findText}" is not grounded in prompt`,
+        };
+      }
+      if (typeof opts.text === "string" && !lower.includes(opts.text.toLowerCase())) {
+        return {
+          grounded: false,
+          missingParam: "text",
+          question: "What exact text should I insert onto the PDF?",
+          reason: `edit-pdf.text="${opts.text}" is not grounded in prompt`,
+        };
+      }
+      return { grounded: true };
+    }
+
+    default:
+      return { grounded: true };
+  }
+}
+
+/**
+ * Pure structural, schema-strict, and parameter-grounded Reflexion validator.
+ * Rejects unknown option keys AND ungrounded LLM-invented parameters so the
+ * agent NEVER executes arbitrary defaults on incomplete instructions.
  */
 export function reflexionValidateActions(
   actionCalls: CanonicalizedTurn["actionCalls"],
   ctx: Pick<OrchestrationContext, "pageCount" | "fileCount"> & {
     userPrompt?: string;
     skipPasswordGrounding?: boolean;
+    skipGrounding?: boolean;
   },
   idPrefix: string
 ): ReflexionOutcome {
@@ -313,23 +668,31 @@ export function reflexionValidateActions(
       }
     }
 
-    // 1b. Guard against hallucinated passwords from other clauses (e.g. "recursion")
-    if (
-      call.toolSlug === "protect-pdf" &&
-      ctx.userPrompt &&
-      !ctx.skipPasswordGrounding
-    ) {
-      const pw = typeof call.options.password === "string" ? call.options.password : "";
-      if (!pw.trim() || !isPasswordGroundedInPrompt(pw, ctx.userPrompt)) {
-        return {
-          ok: false,
-          errors: [],
-          clarification: "What exact password should I use to protect this PDF?",
-          clarificationTool: "protect-pdf",
-          clarificationParam: "password",
-          validatedActions: [],
-          dagReordered: false,
-        };
+    // 1b. Universal Parameter-Grounding Invariant: block ANY ungrounded LLM-invented value!
+    if (ctx.userPrompt && !ctx.skipGrounding) {
+      const skipThisTool =
+        ctx.skipPasswordGrounding && call.toolSlug === "protect-pdf";
+      if (!skipThisTool) {
+        const grounding = checkParameterGrounding(
+          call.toolSlug,
+          call.options,
+          ctx.userPrompt,
+          ctx.pageCount
+        );
+        if (!grounding.grounded) {
+          return {
+            ok: false,
+            errors: [],
+            clarification:
+              grounding.question ??
+              `Please specify the missing parameter for ${call.toolSlug}.`,
+            clarificationTool: call.toolSlug,
+            clarificationParam: grounding.missingParam,
+            groundingRejection: grounding.reason,
+            validatedActions: [],
+            dagReordered: false,
+          };
+        }
       }
     }
 
@@ -404,31 +767,7 @@ export function reflexionValidateActions(
     }
 
     // Build accurate, verified label from canonicalized validated options (never lying!)
-    let label = call.label || call.toolSlug;
-    if (call.toolSlug === "add-watermark" && typeof opts.text === "string") {
-      label = `Watermark "${opts.text}"`;
-    } else if (call.toolSlug === "remove-pages" && typeof opts.pages === "string") {
-      label = `Remove pages (${opts.pages})`;
-    } else if (call.toolSlug === "extract-pages" && typeof opts.pages === "string") {
-      label = `Extract pages (${opts.pages})`;
-    } else if (call.toolSlug === "organize-pdf" && opts.order === "reverse") {
-      label = "Reverse pages";
-    } else if (call.toolSlug === "rotate-pdf") {
-      label = `Rotate ${String(opts.angle)}°`;
-    } else if (call.toolSlug === "protect-pdf") {
-      label = "Protect PDF";
-    } else if (call.toolSlug === "redact-pdf") {
-      const terms = Array.isArray(opts.terms) ? opts.terms.map(String) : [];
-      label = terms.length > 0 ? `Redact "${terms.join(", ")}"` : opts.autoDetectPii ? "Redact PII" : "Redact region";
-    } else if (call.toolSlug === "pdf-to-word") {
-      label = "Convert to Word (.docx)";
-    } else if (call.toolSlug === "pdf-to-excel") {
-      label = "Convert to Excel (.xlsx)";
-    } else if (call.toolSlug === "pdf-to-powerpoint") {
-      label = "Convert to PowerPoint (.pptx)";
-    } else if (call.toolSlug === "pdf-to-jpg") {
-      label = `Export to ${String(opts.format ?? "jpeg").toUpperCase()} (ZIP)`;
-    }
+    const label = buildVerifiedActionLabel(call.toolSlug, opts, call.label);
 
     validated.push({
       id: `${idPrefix}_${crypto.randomUUID().slice(0, 8)}_${i}`,

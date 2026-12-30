@@ -59,6 +59,37 @@ function ThumbLoading({ count = 6 }: { count?: number }) {
   );
 }
 
+function parseInitialPages(raw: unknown, totalPages: number): number[] {
+  if (typeof raw !== "string") return [];
+  const cleaned = raw.trim().toLowerCase();
+  if (!cleaned) return [];
+  if (cleaned === "all") return Array.from({ length: totalPages }, (_, i) => i + 1);
+  if (cleaned === "odd") {
+    return Array.from({ length: totalPages }, (_, i) => i + 1).filter((p) => p % 2 === 1);
+  }
+  if (cleaned === "even") {
+    return Array.from({ length: totalPages }, (_, i) => i + 1).filter((p) => p % 2 === 0);
+  }
+  const set = new Set<number>();
+  for (const part of cleaned.split(",")) {
+    const token = part.trim();
+    if (!token) continue;
+    if (token.includes("-")) {
+      const [aStr, bStr] = token.split("-", 2);
+      const a = Number.parseInt(aStr, 10);
+      const b = Number.parseInt(bStr, 10);
+      if (Number.isNaN(a) || Number.isNaN(b)) continue;
+      for (let p = Math.max(1, Math.min(a, b)); p <= Math.min(totalPages, Math.max(a, b)); p++) {
+        set.add(p);
+      }
+    } else {
+      const p = Number.parseInt(token, 10);
+      if (!Number.isNaN(p) && p >= 1 && p <= totalPages) set.add(p);
+    }
+  }
+  return Array.from(set).sort((a, b) => a - b);
+}
+
 export function PageGridEditor({
   tool,
   files,
@@ -97,34 +128,70 @@ export function PageGridEditor({
         setThumbs(res.thumbs);
 
         if (tool.slug === "rotate-pdf") {
-          const all = Array.from({ length: res.totalPages }, (_, i) => i + 1);
-          setSelected(all);
-          onOptionsChange({ ...options, angle: rotateAngle, pages: "all" });
+          const initialPages =
+            options.pages !== undefined
+              ? parseInitialPages(options.pages, res.totalPages)
+              : Array.from({ length: res.totalPages }, (_, i) => i + 1);
+          setSelected(initialPages);
+          if (options.pages === undefined) {
+            onOptionsChange({ ...options, angle: rotateAngle, pages: "all" });
+          }
         } else if (tool.slug === "extract-pages") {
-          setSelected([1]);
-          onOptionsChange({ ...options, pages: "1", asZip });
+          if (options.pages !== undefined) {
+            setSelected(parseInitialPages(options.pages, res.totalPages));
+          } else {
+            setSelected([1]);
+            onOptionsChange({ ...options, pages: "1", asZip });
+          }
         } else if (tool.slug === "remove-pages") {
-          setSelected([1]);
-          onOptionsChange({ ...options, pages: "1" });
+          // Respect incoming AI options (including "" in clarification mode — NEVER auto-select page 1!)
+          if (options.pages !== undefined) {
+            setSelected(parseInitialPages(options.pages, res.totalPages));
+          } else {
+            setSelected([1]);
+            onOptionsChange({ ...options, pages: "1" });
+          }
         } else if (tool.slug === "organize-pdf") {
-          const list = res.thumbs.map((t) => ({
-            uid: `p_${t.pageNumber}_${Math.random().toString(36).slice(2, 6)}`,
+          const thumbByPage = new Map(res.thumbs.map((t) => [t.pageNumber, t]));
+          const rawOrder = typeof options.order === "string" ? options.order.trim().toLowerCase() : "";
+          let orderedThumbs = res.thumbs;
+          if (rawOrder === "reverse") {
+            orderedThumbs = [...res.thumbs].reverse();
+          } else if (rawOrder) {
+            const parsedOrder = rawOrder
+              .split(",")
+              .map((s) => Number.parseInt(s.trim(), 10))
+              .filter((n) => !Number.isNaN(n) && thumbByPage.has(n));
+            if (parsedOrder.length > 0) {
+              orderedThumbs = parsedOrder.map((n) => thumbByPage.get(n)!);
+            }
+          }
+          const list = orderedThumbs.map((t, idx) => ({
+            uid: `p_${t.pageNumber}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
             pageNumber: t.pageNumber,
             dataUrl: t.dataUrl,
           }));
           setOrganizeItems(list);
-          onOptionsChange({
-            ...options,
-            order: list.map((x) => x.pageNumber).join(","),
-          });
+          if (!rawOrder) {
+            onOptionsChange({
+              ...options,
+              order: list.map((x) => x.pageNumber).join(","),
+            });
+          }
         } else if (tool.slug === "split-pdf") {
-          setSelected([1]);
-          onOptionsChange({
-            ...options,
-            mode: splitMode,
-            everyN,
-            ranges: "1",
-          });
+          if (options.ranges !== undefined && typeof options.ranges === "string" && options.ranges.trim()) {
+            setSelected(parseInitialPages(options.ranges, res.totalPages));
+          } else if (options.mode === "ranges" && options.ranges === "") {
+            setSelected([]);
+          } else {
+            setSelected([1]);
+            onOptionsChange({
+              ...options,
+              mode: splitMode,
+              everyN,
+              ranges: "1",
+            });
+          }
         }
       })
       .catch((err) => {

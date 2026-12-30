@@ -488,6 +488,19 @@ export async function POST(req: Request) {
       );
 
       if (validation.clarification) {
+        console.log(
+          JSON.stringify({
+            event: "ai_plan",
+            source: activeSource ?? "llm",
+            model: cfModelName,
+            status: "needs_clarification",
+            promptLength: prompt.length,
+            rawTools: canon.actionCalls.map((a) => a.toolSlug),
+            clarificationTool: validation.clarificationTool,
+            clarificationParam: validation.clarificationParam,
+            groundingRejection: validation.groundingRejection ?? null,
+          })
+        );
         const response: OrchestrationResponse = {
           status: "needs_clarification",
           source: activeSource ?? "llm",
@@ -516,6 +529,17 @@ export async function POST(req: Request) {
           continue;
         }
         // Final turn failed validation -> surface exact schema error (never silently substitute defaults!)
+        console.log(
+          JSON.stringify({
+            event: "ai_plan",
+            source: activeSource ?? "llm",
+            model: cfModelName,
+            status: "validation_error",
+            promptLength: prompt.length,
+            rawTools: canon.actionCalls.map((a) => a.toolSlug),
+            errors: validation.errors,
+          })
+        );
         const response: OrchestrationResponse = {
           status: "validation_error",
           source: activeSource ?? "llm",
@@ -534,6 +558,17 @@ export async function POST(req: Request) {
         validation.dagReordered,
         confirmed,
         cfModelName
+      );
+      console.log(
+        JSON.stringify({
+          event: "ai_plan",
+          source: finalResponse.source,
+          model: cfModelName,
+          status: finalResponse.status,
+          promptLength: prompt.length,
+          finalTools: finalResponse.actions.map((a) => a.toolSlug),
+          dagReordered: finalResponse.dagReordered ?? false,
+        })
       );
       return NextResponse.json(finalResponse);
     }

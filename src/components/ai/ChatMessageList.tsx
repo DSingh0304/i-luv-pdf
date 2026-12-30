@@ -338,8 +338,28 @@ export function ChatMessageList({
                   ))}
 
                 {msg.confirmation &&
-                  !msg.confirmation.resolved &&
-                  (getFilesForTool && onExecuteEditedActions ? (
+                  (msg.confirmation.resolved ? (
+                    <div
+                      className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[10px]"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      {msg.confirmation.resolved === "confirmed" ? (
+                        <>
+                          <CheckCircle2
+                            className="h-3 w-3"
+                            style={{ color: "var(--status-ok)" }}
+                          />
+                          <span>Confirmed & executed</span>
+                        </>
+                      ) : (
+                        <span>Cancelled</span>
+                      )}
+                    </div>
+                  ) : getFilesForTool && onExecuteEditedActions ? (
                     <ChatToolEditorCard
                       mode="confirmation"
                       hintText={msg.confirmation.reason}

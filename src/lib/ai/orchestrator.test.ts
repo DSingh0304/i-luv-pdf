@@ -3,7 +3,9 @@ import { TOOL_CATALOG } from "../tools/registry";
 import {
   buildClarificationSpec,
   buildConfirmationGate,
+  buildVerifiedActionLabel,
   canonicalizeRawCalls,
+  checkParameterGrounding,
   executeSearchTools,
   extractJsonActions,
   isKeepAsPdfCorrection,
@@ -271,6 +273,67 @@ describe("Ambiguity & Clarification Gate", () => {
     if (termReply.kind === "action") {
       expect(termReply.action.options.terms).toEqual(["recursion"]);
     }
+  });
+
+  it("blocks ALL ungrounded LLM-invented params across tools (e.g. remove-pages 'odd' on 'hey i want to remove some pages')", () => {
+    // Exact screenshot bug: "hey i want to remove some pages" -> LLM invented pages: "odd"
+    const removeOdd = reflexionValidateActions(
+      [{ toolSlug: "remove-pages", options: { pages: "odd" } }],
+      { pageCount: 17, fileCount: 1, userPrompt: "hey i want to remove some pages" },
+      "cfai"
+    );
+    expect(removeOdd.ok).toBe(false);
+    expect(removeOdd.clarificationTool).toBe("remove-pages");
+    expect(removeOdd.clarificationParam).toBe("pages");
+    expect(removeOdd.groundingRejection).toContain("not grounded");
+
+    // Legitimate explicit request passes grounding!
+    const removeExplicit = reflexionValidateActions(
+      [{ toolSlug: "remove-pages", options: { pages: "odd" } }],
+      { pageCount: 17, fileCount: 1, userPrompt: "remove all odd pages" },
+      "cfai"
+    );
+    expect(removeExplicit.ok).toBe(true);
+
+    // Other tools blocked identically when LLM hallucinates values:
+    expect(
+      checkParameterGrounding("add-watermark", { text: "CONFIDENTIAL" }, "watermark this pdf", 5).grounded
+    ).toBe(false);
+    expect(
+      checkParameterGrounding("add-watermark", { text: "24429" }, "watermark with 24429", 5).grounded
+    ).toBe(true);
+    expect(
+      checkParameterGrounding("extract-pages", { pages: "1" }, "i want to extract some pages", 10).grounded
+    ).toBe(false);
+    expect(
+      checkParameterGrounding("extract-pages", { pages: "10" }, "just give me the last page", 10).grounded
+    ).toBe(true);
+    expect(
+      checkParameterGrounding("split-pdf", { mode: "every_n", everyN: 2 }, "split this pdf", 10).grounded
+    ).toBe(false);
+    expect(
+      checkParameterGrounding("split-pdf", { mode: "every_n", everyN: 2 }, "split every 2 pages", 10).grounded
+    ).toBe(true);
+    expect(
+      checkParameterGrounding("organize-pdf", { order: "reverse" }, "rearrange pages", 5).grounded
+    ).toBe(false);
+    expect(
+      checkParameterGrounding("crop-pdf", { marginPt: 36 }, "crop margins", 5).grounded
+    ).toBe(false);
+    expect(
+      checkParameterGrounding("sign-pdf", { signerName: "John Doe" }, "sign this pdf", 5).grounded
+    ).toBe(false);
+    expect(
+      checkParameterGrounding("redact-pdf", { autoDetectPii: true }, "redact something", 5).grounded
+    ).toBe(false);
+    expect(
+      checkParameterGrounding("redact-pdf", { autoDetectPii: true }, "redact all PII emails", 5).grounded
+    ).toBe(true);
+
+    // Verified label reflects edited options instead of stale LLM label
+    expect(buildVerifiedActionLabel("remove-pages", { pages: "1" }, "Remove pages (odd)")).toBe(
+      "Remove pages (1)"
+    );
   });
 });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Maximize2, Minimize2, Sparkles, X } from "lucide-react";
 import { buildEditorSeedOptions } from "@/lib/ai/editor-handoff";
 import { getToolBySlug } from "@/lib/tools/registry";
@@ -54,14 +54,21 @@ export function ChatToolEditorCard({
 
   const currentAction = actions[activeIdx] ?? actions[0];
   const currentTool = currentAction ? getToolBySlug(currentAction.toolSlug) : undefined;
+  const activeToolSlug = currentAction?.toolSlug ?? "";
+  const activeActionId = currentAction?.id ?? "";
+  const getFilesRef = useRef(getFilesForTool);
+  getFilesRef.current = getFilesForTool;
+
   const [files, setFiles] = useState<DropzoneFileItem[]>(() =>
-    currentAction ? getFilesForTool(currentAction.toolSlug) : []
+    activeToolSlug ? getFilesRef.current(activeToolSlug) : []
   );
 
+  // Only regenerate File snapshots when switching action/tool tab — NEVER on
+  // option edits, otherwise studios wipe user selections & re-render PDFs!
   useEffect(() => {
-    if (!currentAction) return;
-    setFiles(getFilesForTool(currentAction.toolSlug));
-  }, [activeIdx, currentAction, getFilesForTool]);
+    if (!activeToolSlug) return;
+    setFiles(getFilesRef.current(activeToolSlug));
+  }, [activeActionId, activeToolSlug]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -81,10 +88,21 @@ export function ChatToolEditorCard({
       return !String(a.options.password ?? "").trim();
     }
     if (a.toolSlug === "add-watermark") {
-      return !String(a.options.text ?? "").trim();
+      return !String(a.options.text ?? "").trim() && !a.options.imageDataUrl;
+    }
+    if (a.toolSlug === "remove-pages" || a.toolSlug === "extract-pages") {
+      return !String(a.options.pages ?? "").trim();
+    }
+    if (a.toolSlug === "split-pdf" && a.options.mode === "ranges") {
+      return !String(a.options.ranges ?? "").trim();
+    }
+    if (a.toolSlug === "sign-pdf") {
+      return !String(a.options.signerName ?? "").trim();
     }
     if (missingParam && a.id === actions[0].id) {
-      return !String(a.options[missingParam] ?? "").trim();
+      const val = a.options[missingParam];
+      if (Array.isArray(val)) return val.length === 0;
+      return !String(val ?? "").trim();
     }
     return false;
   });
