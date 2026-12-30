@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       docx:
-        specifier: ^9.16.2
-        version: 9.16.2
+        specifier: ^9.21.0
+        version: 9.21.0
       idb:
         specifier: ^8.0.4
         version: 8.0.4
@@ -1935,8 +1935,8 @@ packages:
   dingbat-to-unicode@1.0.2:
     resolution: {integrity: sha512-R0bRerYzy/EZP6QzD3Hkl6JjUDA1Mnn+pd928w0nWjPzihnbAR6dcjGJGiRyznj5E4S1duEKzWrTqw02DPcdzg==}
 
-  docx@9.16.2:
-    resolution: {integrity: sha512-fAfSwHxuZMad4f3c8A58mATZIv9SV4bm2rDBoFHvUaGdeT06SvJpLY0Q+eJAvCNCnIISQr1Hmu740y83WJa77w==}
+  docx@9.21.0:
+    resolution: {integrity: sha512-JtueRJHtKQ8PIORSqrcpHvel8slhdkl3SNS2oG9yv7aD2wEVH26HjgmnA3ktDe5EguJwxjSr1YbFNJq9wDDfXQ==}
     engines: {node: '>=16'}
 
   dotenv@16.3.1:
@@ -5063,7 +5063,7 @@ snapshots:
 
   dingbat-to-unicode@1.0.2: {}
 
-  docx@9.16.2:
+  docx@9.21.0:
     dependencies:
       '@types/node': 26.6.12
       fflate: 0.8.4
