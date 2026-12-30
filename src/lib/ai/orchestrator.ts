@@ -255,13 +255,36 @@ export interface ReflexionOutcome {
 }
 
 /**
+ * Verifies an LLM-supplied password actually came from a password/protect clause
+ * in the user prompt — preventing hallucinations like grabbing "recursion" from
+ * "redact the word recursion" when the user only wrote "secure it".
+ */
+export function isPasswordGroundedInPrompt(
+  password: string,
+  userPrompt: string
+): boolean {
+  const pw = password.trim();
+  if (!pw) return false;
+  const escaped = pw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Must appear explicitly near a password/protect/encrypt/lock/secure/with/using keyword
+  const patterns = [
+    new RegExp(`\\b(?:password|pass|pwd|passcode|pin)\\s*(?:is|=|:|of)?\\s*["']?${escaped}["']?`, "i"),
+    new RegExp(`\\b(?:protect|encrypt|lock|secure)(?:\\s+(?:it|this|the|my|pdf|file|document)){0,3}\\s+(?:with|using|as|by)\\s+(?:password\\s+)?["']?${escaped}["']?`, "i"),
+  ];
+  return patterns.some((re) => re.test(userPrompt));
+}
+
+/**
  * Pure structural, schema-strict, and environment-grounded Reflexion validator.
  * Rejects unknown option keys (e.g. `watermarkText` instead of `text`) so an LLM
  * or caller can NEVER silently drop user parameters and fall back to "CONFIDENTIAL".
  */
 export function reflexionValidateActions(
   actionCalls: CanonicalizedTurn["actionCalls"],
-  ctx: Pick<OrchestrationContext, "pageCount" | "fileCount">,
+  ctx: Pick<OrchestrationContext, "pageCount" | "fileCount"> & {
+    userPrompt?: string;
+    skipPasswordGrounding?: boolean;
+  },
   idPrefix: string
 ): ReflexionOutcome {
   const errors: string[] = [];
@@ -284,6 +307,26 @@ export function reflexionValidateActions(
           errors: [],
           clarification: clarify,
           clarificationTool: call.toolSlug,
+          validatedActions: [],
+          dagReordered: false,
+        };
+      }
+    }
+
+    // 1b. Guard against hallucinated passwords from other clauses (e.g. "recursion")
+    if (
+      call.toolSlug === "protect-pdf" &&
+      ctx.userPrompt &&
+      !ctx.skipPasswordGrounding
+    ) {
+      const pw = typeof call.options.password === "string" ? call.options.password : "";
+      if (!pw.trim() || !isPasswordGroundedInPrompt(pw, ctx.userPrompt)) {
+        return {
+          ok: false,
+          errors: [],
+          clarification: "What exact password should I use to protect this PDF?",
+          clarificationTool: "protect-pdf",
+          clarificationParam: "password",
           validatedActions: [],
           dagReordered: false,
         };
@@ -368,10 +411,23 @@ export function reflexionValidateActions(
       label = `Remove pages (${opts.pages})`;
     } else if (call.toolSlug === "extract-pages" && typeof opts.pages === "string") {
       label = `Extract pages (${opts.pages})`;
+    } else if (call.toolSlug === "organize-pdf" && opts.order === "reverse") {
+      label = "Reverse pages";
     } else if (call.toolSlug === "rotate-pdf") {
       label = `Rotate ${String(opts.angle)}°`;
     } else if (call.toolSlug === "protect-pdf") {
       label = "Protect PDF";
+    } else if (call.toolSlug === "redact-pdf") {
+      const terms = Array.isArray(opts.terms) ? opts.terms.map(String) : [];
+      label = terms.length > 0 ? `Redact "${terms.join(", ")}"` : opts.autoDetectPii ? "Redact PII" : "Redact region";
+    } else if (call.toolSlug === "pdf-to-word") {
+      label = "Convert to Word (.docx)";
+    } else if (call.toolSlug === "pdf-to-excel") {
+      label = "Convert to Excel (.xlsx)";
+    } else if (call.toolSlug === "pdf-to-powerpoint") {
+      label = "Convert to PowerPoint (.pptx)";
+    } else if (call.toolSlug === "pdf-to-jpg") {
+      label = `Export to ${String(opts.format ?? "jpeg").toUpperCase()} (ZIP)`;
     }
 
     validated.push({
@@ -798,18 +854,35 @@ export function resolveClarificationReply(
           },
         };
       }
-      const pageMatch = lower.match(/\bpage\s+(\d+)\b/);
-      const boxMatch = answer.match(/^\s*(?:page\s+\d+\s+)?([\d.,\s]+)\s*$/i);
-      const box = (boxMatch?.[1] ?? answer).replace(/\s+/g, "");
-      const opts: Record<string, unknown> = { box, autoDetectPii: false };
-      if (pageMatch?.[1]) opts.page = Number.parseInt(pageMatch[1], 10);
+      const isBox = /^\s*(?:page\s+\d+\s+)?\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*$/i.test(answer);
+      if (isBox) {
+        const pageMatch = lower.match(/\bpage\s+(\d+)\b/);
+        const boxMatch = answer.match(/([\d.,\s]+)\s*$/);
+        const box = (boxMatch?.[1] ?? answer).replace(/\s+/g, "");
+        const opts: Record<string, unknown> = { box, autoDetectPii: false };
+        if (pageMatch?.[1]) opts.page = Number.parseInt(pageMatch[1], 10);
+        return {
+          kind: "action",
+          action: {
+            toolSlug: "redact-pdf",
+            label: "Redact region",
+            reason: `Irreversibly black-out region ${box}.`,
+            options: opts,
+          },
+        };
+      }
+      // Treat plain text answers as exact word/term redaction (e.g. "recursion")
+      const terms = answer
+        .split(",")
+        .map((t) => t.trim().replace(/^["']|["']$/g, ""))
+        .filter(Boolean);
       return {
         kind: "action",
         action: {
           toolSlug: "redact-pdf",
-          label: "Redact region",
-          reason: `Irreversibly black-out region ${box}.`,
-          options: opts,
+          label: `Redact "${terms.join(", ")}"`,
+          reason: `Search & irreversibly redact "${terms.join(", ")}".`,
+          options: { terms },
         },
       };
     }
@@ -820,4 +893,28 @@ export function resolveClarificationReply(
         prompt: `${reply.originalPrompt} ${answer}`.trim(),
       };
   }
+}
+
+/**
+ * Handles conversational follow-ups like "my bad keep it in pdf", "skip word",
+ * or "without converting to word" using the previous planned prompt/actions.
+ */
+export function isKeepAsPdfCorrection(prompt: string): boolean {
+  return /\b(?:keep\s+(?:it\s+)?(?:in|as)\s+pdf|stay\s+(?:in|as)\s+pdf|skip\s+(?:the\s+)?(?:word|docx|excel|xlsx|pptx|powerpoint|export|conver(?:t|sion))|don'?t\s+convert|no\s+(?:word|docx|conversion)|without\s+(?:converting|word|docx))\b/i.test(
+    prompt
+  );
+}
+
+/**
+ * Strips non-PDF export steps (pdf-to-word/excel/pptx/jpg) when the user asks
+ * to keep the output as PDF in a follow-up turn.
+ */
+export function stripExportStepsFromPrompt(originalPrompt: string): string {
+  return originalPrompt
+    .replace(/\b(?:and\s+)?convert(?:\s+it)?\s+to\s+(?:word|docx|excel|xlsx|powerpoint|pptx|jpg|jpeg|png|images?)\b/gi, "")
+    .replace(/\b(?:and\s+)?export(?:\s+it)?\s+(?:to|as)\s+(?:word|docx|excel|xlsx|powerpoint|pptx|jpg|jpeg|png|images?)\b/gi, "")
+    .replace(/\s*,\s*,/g, ",")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,]+|[\s,]+$/g, "")
+    .trim();
 }

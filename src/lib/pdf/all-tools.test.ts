@@ -299,6 +299,64 @@ describe("Comprehensive wiring test for all 29 PDF tools", () => {
     expect(finalText).not.toContain("CONFIDENTIAL");
   });
 
+  it("forks pdf-to-word side-output without breaking subsequent PDF steps like protect-pdf", async () => {
+    const v0 = await makePdf(3, "multi.pdf", "Understanding recursion in algorithms");
+    let state: WorkbenchState = {
+      originalFiles: [v0],
+      originalPageCount: 3,
+      currentOutput: {
+        bytes: v0.bytes,
+        fileName: v0.name,
+        mimeType: v0.mimeType,
+        summary: "Original (artifact_v0)",
+        outputArtifactId: "artifact_v0",
+      },
+      currentPageCount: 3,
+      auditTrail: [],
+    };
+
+    state = await applyPlannedActions(state, [
+      {
+        id: "w1",
+        toolSlug: "add-watermark",
+        label: 'Watermark "24429"',
+        reason: "test",
+        options: { text: "24429" },
+      },
+      {
+        id: "r1",
+        toolSlug: "redact-pdf",
+        label: 'Redact "recursion"',
+        reason: "test",
+        options: { terms: ["recursion"] },
+      },
+      {
+        id: "e1",
+        toolSlug: "pdf-to-word",
+        label: "Convert to Word (.docx)",
+        reason: "test",
+        options: {},
+      },
+      {
+        id: "p1",
+        toolSlug: "protect-pdf",
+        label: "Protect PDF",
+        reason: "test",
+        options: { password: "valid-password" },
+      },
+    ]);
+
+    expect(state.auditTrail).toHaveLength(4);
+    expect(state.auditTrail[1].appliedParams?.termMatches).toBe(3);
+    // pdf-to-word ran on artifact_v2 (PDF), producing artifact_v3 (.docx)
+    expect(state.auditTrail[2].inputArtifactIds).toEqual(["artifact_v2"]);
+    expect(state.auditTrail[2].outputArtifactId).toBe("artifact_v3");
+    // protect-pdf MUST still receive artifact_v2 (PDF), NOT artifact_v3 (.docx)!
+    expect(state.auditTrail[3].inputArtifactIds).toEqual(["artifact_v2"]);
+    expect(state.auditTrail[3].outputArtifactId).toBe("artifact_v4");
+    expect(state.currentOutput?.mimeType).toBe("application/pdf");
+  });
+
   it("rejects malformed inputs instead of silently dropping or defaulting", async () => {
     const pdf = await makePdf(3);
     await expect(processTool("organize-pdf", [pdf], { order: "1,99" })).rejects.toThrow(

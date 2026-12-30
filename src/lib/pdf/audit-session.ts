@@ -85,14 +85,17 @@ export async function replayFromOriginal(
       inputArtifactIds,
       outputArtifactId: nextArtifactId,
     });
-    currentArtifactId = nextArtifactId;
-    currentInputs = [
-      {
-        name: lastOutput.fileName,
-        mimeType: lastOutput.mimeType,
-        bytes: lastOutput.bytes,
-      },
-    ];
+    // Only advance the active PDF pointer when the step produced a PDF!
+    if (lastOutput.mimeType === "application/pdf") {
+      currentArtifactId = nextArtifactId;
+      currentInputs = [
+        {
+          name: lastOutput.fileName,
+          mimeType: lastOutput.mimeType,
+          bytes: lastOutput.bytes,
+        },
+      ];
+    }
   }
 
   const pageCount =
@@ -163,14 +166,17 @@ export async function applyPlannedActions(
       durationMs: out.durationMs ?? 0,
     });
     lastOutput = out;
-    currentArtifactId = nextArtifactId;
-    currentInputs = [
-      {
-        name: out.fileName,
-        mimeType: out.mimeType,
-        bytes: out.bytes,
-      },
-    ];
+    // Fork side-output exports (.docx/.xlsx/.pptx/.zip) without overwriting the active PDF input!
+    if (out.mimeType === "application/pdf") {
+      currentArtifactId = nextArtifactId;
+      currentInputs = [
+        {
+          name: out.fileName,
+          mimeType: out.mimeType,
+          bytes: out.bytes,
+        },
+      ];
+    }
   }
 
   const currentPageCount =

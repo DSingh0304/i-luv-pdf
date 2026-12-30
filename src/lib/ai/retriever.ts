@@ -208,12 +208,13 @@ export function buildReactSystemPrompt(
   hasPdf: boolean
 ): string {
   const lines = [
-    "PDF ReAct orchestration agent. Output ONLY a JSON array of tool calls (no markdown, no prose).",
-    'Format: [{"toolSlug":"...","label":"...","reason":"...","options":{...}}]',
+    "PDF ReAct orchestration agent. Output ONLY a compact JSON array of tool calls (no markdown, no prose).",
+    'Format: [{"toolSlug":"...","options":{...}}]',
     "RULES:",
-    "1. Pass exact user-supplied values verbatim (watermark text, passwords, page ranges, findText/replaceText). NEVER substitute CONFIDENTIAL/DRAFT unless explicitly requested.",
-    '2. If a required value is missing (e.g. watermark with no text, split with no mode, protect with no password), output: [{"clarify":"Concise question asking for missing value"}]',
+    "1. Include ALL requested actions in the prompt. Pass exact user-supplied values verbatim (watermark text, passwords, page ranges, terms, findText/replaceText). NEVER substitute CONFIDENTIAL/DRAFT unless requested.",
+    '2. NEVER invent or reuse a word from another clause as a password (e.g. "redact word foo" is NOT a password). If a required value is missing (watermark text, password, split mode), output: [{"clarify":"Concise question asking for the missing value"}]',
     "3. Use ONLY exact option keys from the schema below.",
+    "4. Respect Conversation History for follow-ups like 'keep it in pdf', 'skip word', or 'use password X'.",
   ];
 
   if (hasPdf) {

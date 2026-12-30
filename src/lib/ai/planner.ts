@@ -334,22 +334,35 @@ export function planActionsLocallyDetailed(ctx: PlanContext): LocalPlanOutcome {
     const wantsPii = /\b(pii|email|emails|phone|phones|ssn|credit card|sensitive)\b/.test(lower);
     const boxMatch = lower.match(/\b(\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+)\b/);
     const pageMatch = lower.match(/\bpage\s+(\d+)\b/);
-    if (!wantsPii && !boxMatch) {
+    const wordMatch = ctx.prompt.match(
+      /\b(?:redact|censor|black\s*out)\s+(?:the\s+)?(?:word|term|phrase|text)?\s*["']?([^"',.;]+?)["']?(?=\s+(?:and|then|also|on\s+page|from\s+page)\b|[.,;]|$)/i
+    );
+    const rawTerm = wordMatch?.[1]?.trim();
+    const isNonTerm =
+      !rawTerm ||
+      /^(?:(?:this|the|my|a|an|all)\s+)?(?:it|this|that|pdf|document|doc|file|pages?|pii|emails?|phones?|ssn|sensitive(?:\s+(?:info|data|content))?)$/i.test(
+        rawTerm
+      );
+    const hasTerm = Boolean(!isNonTerm && !boxMatch);
+
+    if (!wantsPii && !boxMatch && !hasTerm) {
       return {
         actions: [],
         clarification:
-          'What should I redact — auto-detect PII (emails, phones, SSNs), or a specific page and box (x,y,width,height %)?',
+          'What should I redact — exact word(s) like "recursion", auto-detect PII (emails, phones, SSNs), or a page and box (x,y,width,height %)?',
         clarificationTool: "redact-pdf",
         clarificationParam: "box",
       };
     }
-    const options: Record<string, unknown> = { autoDetectPii: wantsPii };
+    const options: Record<string, unknown> = {};
+    if (wantsPii) options.autoDetectPii = true;
+    if (hasTerm && rawTerm) options.terms = [rawTerm];
     if (boxMatch?.[1]) options.box = boxMatch[1].replace(/\s+/g, "");
     if (pageMatch?.[1]) options.page = Number.parseInt(pageMatch[1], 10);
     actions.push({
       id: makeActionId(),
       toolSlug: "redact-pdf",
-      label: wantsPii ? "Redact PII" : "Redact region",
+      label: hasTerm && rawTerm ? `Redact "${rawTerm}"` : wantsPii ? "Redact PII" : "Redact region",
       reason: "Irreversibly rasterize & black out sensitive content.",
       options,
       destructive: true,

@@ -280,6 +280,7 @@ export const TOOL_OPTION_SCHEMAS: Record<string, z.ZodType<Record<string, unknow
         )
         .optional(),
       boxes: z.array(redactionBoxSchema).min(1).optional(),
+      terms: z.array(z.string().trim().min(1).max(120)).min(1).max(20).optional(),
       fillColor: z
         .string()
         .trim()
@@ -293,11 +294,11 @@ export const TOOL_OPTION_SCHEMAS: Record<string, z.ZodType<Record<string, unknow
     })
     .strict()
     .superRefine((val, ctx) => {
-      if (!val.boxes && !val.box && !val.autoDetectPii) {
+      if (!val.boxes && !val.box && !val.terms?.length && !val.autoDetectPii) {
         ctx.addIssue({
           code: "custom",
-          path: ["box"],
-          message: 'Provide "boxes", "box", or set "autoDetectPii": true.',
+          path: ["terms"],
+          message: 'Provide "terms" (words to redact), "boxes", "box", or set "autoDetectPii": true.',
         });
       }
     }),
@@ -356,6 +357,23 @@ export const DESTRUCTIVE_TOOLS = new Set<string>([
   "remove-pages",
   "unlock-pdf",
 ]);
+
+/**
+ * Side-output export tools produce non-PDF downloads (.docx, .xlsx, .pptx, .zip, diff report).
+ * They must fork from the active PDF without overwriting the PDF pipeline input.
+ */
+export const EXPORT_TOOLS = new Set<string>([
+  "pdf-to-word",
+  "pdf-to-excel",
+  "pdf-to-powerpoint",
+  "pdf-to-jpg",
+  "split-pdf",
+  "compare-pdf",
+]);
+
+export function isExportTool(slug: string): boolean {
+  return EXPORT_TOOLS.has(slug);
+}
 
 interface ToolMetadataOverride {
   schemaHint: string;
@@ -556,10 +574,10 @@ const TOOL_METADATA: Record<string, ToolMetadataOverride> = {
     aliases: ["sign_pdf"],
   },
   "redact-pdf": {
-    schemaHint: '{"page":1,"box":"x,y,w,h","autoDetectPii":true,"labelText":"REDACTED"}',
-    rule: "Irreversibly black-out & rasterize sensitive regions or PII (destructive).",
-    keywords: ["redact", "censor", "black out", "pii", "email", "ssn", "phone", "remove sensitive"],
-    examples: ['"redact PII emails"->[{"toolSlug":"redact-pdf","options":{"autoDetectPii":true}}]'],
+    schemaHint: '{"terms":["word"],"page":1,"box":"x,y,w,h","autoDetectPii":true}',
+    rule: "Irreversibly redact exact terms/words, regions, or PII (destructive).",
+    keywords: ["redact", "censor", "black out", "pii", "email", "ssn", "phone", "remove sensitive", "word"],
+    examples: ['"redact word recursion"->[{"toolSlug":"redact-pdf","options":{"terms":["recursion"]}}]'],
     aliases: ["redact_pdf"],
   },
   "compare-pdf": {
@@ -711,8 +729,8 @@ export function getClarifyingQuestionForMissingParams(
       }
       return null;
     case "redact-pdf":
-      if (!options.box && !options.boxes && !options.autoDetectPii) {
-        return "Which region or PII types should I redact (e.g., auto-detect PII emails/phones/SSNs, or page + box coordinates)?";
+      if (!options.box && !options.boxes && !options.autoDetectPii && !(Array.isArray(options.terms) && options.terms.length > 0)) {
+        return "Which words, region, or PII types should I redact (e.g., 'recursion', auto-detect PII, or page + box coordinates)?";
       }
       return null;
     default:

@@ -22,8 +22,10 @@ import {
   executeSearchTools,
   extractJsonActions,
   extractModelText,
+  isKeepAsPdfCorrection,
   reflexionValidateActions,
   resolveClarificationReply,
+  stripExportStepsFromPrompt,
   type OrchestrationResponse,
 } from "@/lib/ai/orchestrator";
 import { planActionsLocallyDetailed } from "@/lib/ai/planner";
@@ -45,6 +47,11 @@ const ClarificationReplySchema = z.object({
   answer: z.string().trim().min(1).max(AI_LIMITS.maxPromptChars),
 });
 
+const HistoryEntrySchema = z.object({
+  role: z.enum(["user", "assistant"]),
+  content: z.string().max(320),
+});
+
 const PlanRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(AI_LIMITS.maxPromptChars),
   pageCount: z.number().int().min(0).max(AI_LIMITS.maxPageCount).default(0),
@@ -54,6 +61,7 @@ const PlanRequestSchema = z.object({
   officeExts: z.array(z.string().max(12)).max(10).optional(),
   observations: z.array(ObservationSchema).max(6).optional(),
   clarificationReply: ClarificationReplySchema.optional(),
+  history: z.array(HistoryEntrySchema).max(6).optional(),
 });
 
 interface WorkersAiBinding {
@@ -153,11 +161,14 @@ export async function POST(req: Request) {
     officeExts,
     observations,
     clarificationReply,
+    history,
   } = parsed.data;
 
   // 2b. Handle deterministic multi-turn clarification reply (zero drift, zero LLM neurons!)
   let prompt = rawPrompt;
+  let isClarifiedAnswer = false;
   if (clarificationReply) {
+    isClarifiedAnswer = true;
     const bound = resolveClarificationReply(clarificationReply, pageCount);
     if (bound.kind === "error") {
       const response: OrchestrationResponse = {
@@ -172,7 +183,7 @@ export async function POST(req: Request) {
     if (bound.kind === "action") {
       const validation = reflexionValidateActions(
         [bound.action],
-        { pageCount, fileCount },
+        { pageCount, fileCount, skipPasswordGrounding: true },
         "clarified"
       );
       if (!validation.ok) {
@@ -199,6 +210,17 @@ export async function POST(req: Request) {
     prompt = bound.prompt;
   }
 
+  // 2c. Conversational correction memory: e.g. "my bad keep it in pdf" after a word-export turn
+  if (!clarificationReply && isKeepAsPdfCorrection(prompt) && history && history.length > 0) {
+    const lastUserTurn = [...history].reverse().find((h) => h.role === "user");
+    if (lastUserTurn && lastUserTurn.content.trim()) {
+      const revised = stripExportStepsFromPrompt(lastUserTurn.content);
+      if (revised && revised !== lastUserTurn.content) {
+        prompt = revised;
+      }
+    }
+  }
+
   // 3. Hybrid BM25 + Clause-Splitting ToolRAG (ported from src-working)
   const retrievedSpecs = TOOL_RETRIEVER.retrieve(prompt, {
     topK: 6,
@@ -211,8 +233,14 @@ export async function POST(req: Request) {
 
   const userParts = [
     `PDF pages: ${pageCount}, uploaded files: ${fileCount}.`,
-    `Request: ${prompt}`,
   ];
+  if (history && history.length > 0) {
+    userParts.push(
+      "Conversation history (for context & follow-ups):",
+      ...history.map((h) => `${h.role === "user" ? "User" : "Assistant"}: ${h.content}`)
+    );
+  }
+  userParts.push(`Request: ${prompt}`);
   if (observations && observations.length > 0) {
     userParts.push(
       "Observations from client PDF inspection:",
@@ -450,12 +478,12 @@ export async function POST(req: Request) {
       }
     }
 
-    // Reflexion strict schema + structural validation on action calls
+    // Reflexion strict schema + structural + password-grounding validation on action calls
     if (canon.actionCalls.length > 0) {
       const prefix = activeSource === "workers-ai" ? "cfai" : "llm";
       const validation = reflexionValidateActions(
         canon.actionCalls.slice(0, AI_LIMITS.maxActions),
-        { pageCount, fileCount },
+        { pageCount, fileCount, userPrompt: prompt, skipPasswordGrounding: isClarifiedAnswer },
         prefix
       );
 

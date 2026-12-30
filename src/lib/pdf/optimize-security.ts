@@ -367,14 +367,82 @@ function resolveRedactionBoxes(
     return [{ page: pageNum, x: xPct, y: yPct, w: wPct, h: hPct }];
   }
 
-  if (options.autoDetectPii) {
+  if (options.autoDetectPii || (Array.isArray(options.terms) && options.terms.length > 0)) {
     return [];
   }
 
   throw new PdfToolError(
     "MISSING_REDACTION_TARGET",
-    'Provide "boxes", "box", or set "autoDetectPii": true.'
+    'Provide "terms", "boxes", "box", or set "autoDetectPii": true.'
   );
+}
+
+async function findTermRedactionBoxes(
+  bytes: Uint8Array,
+  terms: string[]
+): Promise<{ boxes: RedactionBoxOption[]; matches: number }> {
+  const needles = terms
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length > 0);
+  if (needles.length === 0) return { boxes: [], matches: 0 };
+
+  const pdfjs = await import("pdfjs-dist");
+  if (typeof window !== "undefined" && pdfjs.GlobalWorkerOptions) {
+    pdfjs.GlobalWorkerOptions.workerSrc = "/wasm/pdf.worker.min.mjs";
+  }
+  const pdf = await pdfjs.getDocument({
+    data: new Uint8Array(bytes),
+    useWorkerFetch: false,
+  }).promise;
+
+  const foundBoxes: RedactionBoxOption[] = [];
+  let matches = 0;
+
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const viewport = page.getViewport({ scale: 1 });
+    const pageW = viewport.width || 595;
+    const pageH = viewport.height || 842;
+    const content = await page.getTextContent();
+
+    for (const item of content.items) {
+      if (!("str" in item) || !item.str) continue;
+      const lowerStr = item.str.toLowerCase();
+      for (const needle of needles) {
+        let searchFrom = 0;
+        while (searchFrom < lowerStr.length) {
+          const hitIdx = lowerStr.indexOf(needle, searchFrom);
+          if (hitIdx === -1) break;
+          matches++;
+          const totalLen = Math.max(1, item.str.length);
+          const itemW = Math.max(item.width || 0, totalLen * 5);
+          const itemH = Math.max(
+            Math.abs(item.height || 0),
+            Math.abs(item.transform[3] || 11),
+            10
+          );
+          const startFrac = hitIdx / totalLen;
+          const widthFrac = needle.length / totalLen;
+          const tx = item.transform[4] + startFrac * itemW;
+          const ty = item.transform[5];
+          const wPt = Math.max(10, widthFrac * itemW);
+
+          const xPct = Math.max(0, Math.min(100, ((tx - 2) / pageW) * 100));
+          const yPct = Math.max(
+            0,
+            Math.min(100, ((pageH - (ty + itemH + 1)) / pageH) * 100)
+          );
+          const wPct = Math.max(0.5, Math.min(100 - xPct, ((wPt + 4) / pageW) * 100));
+          const hPct = Math.max(0.8, Math.min(100 - yPct, ((itemH + 4) / pageH) * 100));
+
+          foundBoxes.push({ page: i, x: xPct, y: yPct, w: wPct, h: hPct });
+          searchFrom = hitIdx + needle.length;
+        }
+      }
+    }
+  }
+
+  return { boxes: foundBoxes, matches };
 }
 
 export async function redactPdf(
@@ -385,8 +453,21 @@ export async function redactPdf(
   const doc = await loadPdfSafe(file.bytes);
   const pages = doc.getPages();
   const autoDetectPii = Boolean(options.autoDetectPii);
+  const terms = Array.isArray(options.terms)
+    ? options.terms.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+    : [];
   const normalizations: string[] = [];
   const boxes = resolveRedactionBoxes(options, pages.length, normalizations);
+
+  let termMatches = 0;
+  if (terms.length > 0) {
+    const found = await findTermRedactionBoxes(file.bytes, terms);
+    boxes.push(...found.boxes);
+    termMatches = found.matches;
+    if (termMatches === 0) {
+      normalizations.push(`no exact matches found for term(s): ${terms.join(", ")}`);
+    }
+  }
   const fillColor = parseHexColor(options.fillColor ?? "#000000");
   if (fillColor.normalized) {
     normalizations.push(`invalid fillColor "${String(options.fillColor)}" normalized to #000000`);
@@ -419,6 +500,8 @@ export async function redactPdf(
 
   const appliedParams = {
     boxes,
+    terms: terms.length > 0 ? terms : undefined,
+    termMatches: terms.length > 0 ? termMatches : undefined,
     autoDetectPii,
     piiHits: piiCount,
     fillColor: fillColor.css,
@@ -483,11 +566,12 @@ export async function redactPdf(
 
     const outBytes = await newDoc.save();
     const afterHash = (await sha256Hex(outBytes)).slice(0, 12);
+    const termNote = terms.length > 0 ? `, terms "${terms.join(", ")}" hits: ${termMatches}` : "";
     return {
       bytes: outBytes,
       fileName: `${stripExt(file.name)}-redacted.pdf`,
       mimeType: "application/pdf",
-      summary: `Irreversibly redacted ${boxes.length} region(s) across ${pagesWithBoxes.size} page(s) (PII hits: ${piiCount}, SHA-256: ${beforeHash}→${afterHash}).`,
+      summary: `Irreversibly redacted ${boxes.length} region(s) across ${pagesWithBoxes.size} page(s) (PII hits: ${piiCount}${termNote}, SHA-256: ${beforeHash}→${afterHash}).`,
       appliedParams,
       normalizations,
     };
@@ -508,11 +592,12 @@ export async function redactPdf(
 
   const outBytes = await doc.save();
   const afterHash = (await sha256Hex(outBytes)).slice(0, 12);
+  const termNote = terms.length > 0 ? `, terms "${terms.join(", ")}" hits: ${termMatches}` : "";
   return {
     bytes: outBytes,
     fileName: `${stripExt(file.name)}-redacted.pdf`,
     mimeType: "application/pdf",
-    summary: `Redacted ${boxes.length} region(s) (PII hits: ${piiCount}, SHA-256: ${beforeHash}→${afterHash}).`,
+    summary: `Redacted ${boxes.length} region(s) (PII hits: ${piiCount}${termNote}, SHA-256: ${beforeHash}→${afterHash}).`,
     appliedParams,
     normalizations,
   };

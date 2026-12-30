@@ -318,9 +318,14 @@ export function AiMode() {
     let currentArtifactId =
       currentOutput?.outputArtifactId ??
       `artifact_v${revertEntries.filter((e) => !e.reverted).length}`;
-    let lastOut: PdfProcessOutput | null = currentOutput;
+    let lastPdfOut: PdfProcessOutput | null =
+      currentOutput && currentOutput.mimeType === "application/pdf"
+        ? currentOutput
+        : null;
     let nextRevertEntries = [...revertEntries];
     const receiptLines: string[] = [];
+    const attachments: NonNullable<ChatMessage["attachments"]> = [];
+    let failedError: string | null = null;
 
     for (const action of actions) {
       const useAllOriginals =
@@ -366,11 +371,32 @@ export function AiMode() {
             strictValidation: true,
           }
         );
-        lastOut = out;
-        currentArtifactId = outputArtifactId;
-        workingInputs = [
-          { name: out.fileName, mimeType: out.mimeType, bytes: out.bytes },
-        ];
+
+        // Keep side-output exports (.docx/.xlsx/.pptx/.zip) as downloadable attachments
+        // without overwriting the active PDF bytes for subsequent PDF steps!
+        const isPdfOut = out.mimeType === "application/pdf";
+        if (isPdfOut) {
+          lastPdfOut = out;
+          currentArtifactId = outputArtifactId;
+          workingInputs = [
+            { name: out.fileName, mimeType: out.mimeType, bytes: out.bytes },
+          ];
+        }
+
+        const outPages = isPdfOut ? await countPdfPages(out.bytes) : 0;
+        const dlUrl = trackUrl(out.bytes, out.mimeType);
+        attachments.push({
+          fileName: out.fileName,
+          mimeType: out.mimeType,
+          sizeBytes: out.bytes.length,
+          pageCount: outPages > 0 ? outPages : undefined,
+          summary: out.summary,
+          downloadUrl: dlUrl,
+          durationMs: out.durationMs,
+          artifactId: out.outputArtifactId,
+          sha256: out.sha256,
+        });
+
         nextRevertEntries = [
           ...nextRevertEntries,
           {
@@ -449,42 +475,50 @@ export function AiMode() {
               : item
           )
         );
-        throw new Error(`${action.label} failed on ${inputArtifactIds.join(", ")}: ${msg}`);
+        failedError = `${action.label} failed on ${inputArtifactIds.join(", ")}: ${msg}`;
+        break;
       }
     }
 
+    // Always commit completed steps so partial failures never lose progress or reset artifact IDs!
     setRevertEntries(nextRevertEntries);
 
-    if (lastOut) {
-      const nextPageCount =
-        lastOut.mimeType === "application/pdf"
-          ? await countPdfPages(lastOut.bytes)
-          : 0;
-      setCurrentOutput(lastOut);
+    if (lastPdfOut) {
+      const nextPageCount = await countPdfPages(lastPdfOut.bytes);
+      setCurrentOutput(lastPdfOut);
       setCurrentPageCount(nextPageCount);
+    }
 
-      const url = trackUrl(lastOut.bytes, lastOut.mimeType);
+    if (failedError) {
+      const completedNote =
+        receiptLines.length > 0
+          ? `\n\nCompleted before failure:\n${receiptLines.join("\n")}`
+          : "";
       setMessages((prev) => [
         ...prev,
         {
           id: makeId("msg"),
           role: "assistant",
-          content: `Verified execution complete:\n${receiptLines.join("\n")}\n\n${lastOut.summary}`,
+          content: `${failedError}${completedNote}`,
           timestamp: formatTime(new Date()),
           source,
-          attachments: [
-            {
-              fileName: lastOut.fileName,
-              mimeType: lastOut.mimeType,
-              sizeBytes: lastOut.bytes.length,
-              pageCount: nextPageCount > 0 ? nextPageCount : undefined,
-              summary: lastOut.summary,
-              downloadUrl: url,
-              durationMs: lastOut.durationMs,
-              artifactId: lastOut.outputArtifactId,
-              sha256: lastOut.sha256,
-            },
-          ],
+          isError: true,
+          attachments: attachments.length > 0 ? attachments : undefined,
+        },
+      ]);
+      return;
+    }
+
+    if (attachments.length > 0) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId("msg"),
+          role: "assistant",
+          content: `Verified execution complete:\n${receiptLines.join("\n")}`,
+          timestamp: formatTime(new Date()),
+          source,
+          attachments,
         },
       ]);
     }
@@ -533,6 +567,16 @@ export function AiMode() {
     }
   ): Promise<void> => {
     const depth = options?.depth ?? 0;
+    // Send compact rolling conversation history (last 6 messages) so follow-ups
+    // like "my bad keep it in pdf" or "use password 1234" remember context!
+    const history = messages
+      .slice(-6)
+      .map((m) => ({
+        role: m.role,
+        content: m.content.trim().slice(0, 300),
+      }))
+      .filter((h) => h.content.length > 0);
+
     const res = await fetch("/api/ai/plan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -543,6 +587,7 @@ export function AiMode() {
         confirmed: options?.confirmed ?? false,
         observations: options?.observations,
         clarificationReply: options?.clarificationReply,
+        history,
       }),
     });
 

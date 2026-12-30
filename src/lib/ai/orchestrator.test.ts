@@ -6,8 +6,11 @@ import {
   canonicalizeRawCalls,
   executeSearchTools,
   extractJsonActions,
+  isKeepAsPdfCorrection,
+  isPasswordGroundedInPrompt,
   reflexionValidateActions,
   resolveClarificationReply,
+  stripExportStepsFromPrompt,
   stripThinking,
 } from "./orchestrator";
 import { extractWatermarkText, planActionsLocallyDetailed } from "./planner";
@@ -210,6 +213,64 @@ describe("Ambiguity & Clarification Gate", () => {
       3
     );
     expect(badCrop.kind).toBe("error");
+  });
+
+  it("blocks hallucinated passwords from other clauses (e.g. 'recursion' from 'redact the word recursion')", () => {
+    const prompt =
+      "secure it, add a watermark 24429, convert it to word and reverse the pages and redact the word recursion";
+
+    expect(isPasswordGroundedInPrompt("recursion", prompt)).toBe(false);
+    expect(isPasswordGroundedInPrompt("29092005", "protect it with password 29092005")).toBe(true);
+    expect(isPasswordGroundedInPrompt("secret", "secure this pdf with secret")).toBe(true);
+
+    const hallucinated = reflexionValidateActions(
+      [
+        { toolSlug: "add-watermark", options: { text: "24429" } },
+        { toolSlug: "protect-pdf", options: { password: "recursion" } },
+      ],
+      { pageCount: 17, fileCount: 1, userPrompt: prompt },
+      "cfai"
+    );
+    expect(hallucinated.ok).toBe(false);
+    expect(hallucinated.clarificationTool).toBe("protect-pdf");
+    expect(hallucinated.clarification).toMatch(/password/i);
+  });
+
+  it("parses word-based redaction and conversational 'keep it in pdf' corrections", () => {
+    const prompt =
+      "add a watermark 24429, convert it to word and reverse the pages and redact the word recursion";
+    const outcome = planActionsLocallyDetailed({
+      prompt,
+      pageCount: 17,
+      fileCount: 1,
+    });
+    expect(outcome.actions.map((a) => a.toolSlug)).toEqual([
+      "organize-pdf",
+      "redact-pdf",
+      "add-watermark",
+      "pdf-to-word",
+    ]);
+    const redactAction = outcome.actions.find((a) => a.toolSlug === "redact-pdf");
+    expect(redactAction?.options.terms).toEqual(["recursion"]);
+
+    expect(isKeepAsPdfCorrection("my bad keep it in pdf")).toBe(true);
+    expect(isKeepAsPdfCorrection("skip word")).toBe(true);
+    expect(isKeepAsPdfCorrection("watermark with 24429")).toBe(false);
+
+    const stripped = stripExportStepsFromPrompt(prompt);
+    expect(stripped).not.toMatch(/convert it to word/i);
+    expect(stripped).toContain("24429");
+    expect(stripped).toContain("reverse the pages");
+    expect(stripped).toContain("recursion");
+
+    const termReply = resolveClarificationReply(
+      { originalPrompt: "redact", toolSlug: "redact-pdf", answer: "recursion" },
+      17
+    );
+    expect(termReply.kind).toBe("action");
+    if (termReply.kind === "action") {
+      expect(termReply.action.options.terms).toEqual(["recursion"]);
+    }
   });
 });
 
