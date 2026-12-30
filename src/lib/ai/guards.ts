@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const AI_LIMITS = {
   /** Hard cap on raw JSON request body size in bytes. */
-  maxBodyBytes: 2048,
+  maxBodyBytes: 6144,
   /** Maximum characters allowed in a user PDF command prompt. */
   maxPromptChars: 400,
   /** Sanity bounds for numeric metadata sent with prompts. */

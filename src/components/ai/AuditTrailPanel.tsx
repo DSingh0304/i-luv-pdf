@@ -21,12 +21,22 @@ export interface AuditLogItem {
   id: string;
   timestamp: string;
   toolSlug: string;
+  toolVersion?: string;
   label: string;
   targets: string[];
   status: AuditStatus;
   summary?: string;
   durationMs?: number;
   options?: Record<string, unknown>;
+  appliedParams?: Record<string, unknown>;
+  normalizations?: string[];
+  inputArtifactIds?: string[];
+  outputArtifactId?: string;
+  sha256?: string;
+  pagesBefore?: number;
+  pagesAfter?: number;
+  sizeBefore?: number;
+  sizeAfter?: number;
   error?: string;
   canRevert?: boolean;
 }
@@ -200,6 +210,7 @@ function AuditList({
                 <div className="flex items-center justify-between font-mono text-[10px]">
                   <span style={{ color: "var(--text-muted)" }}>
                     {item.toolSlug}
+                    {item.toolVersion ? `@${item.toolVersion}` : ""}
                   </span>
                   {item.durationMs !== undefined && item.durationMs > 0 && (
                     <span style={{ color: "var(--text-muted)" }}>
@@ -208,28 +219,62 @@ function AuditList({
                   )}
                 </div>
 
+                {item.outputArtifactId && (
+                  <div
+                    className="font-mono text-[10px]"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {item.inputArtifactIds?.join(", ") || "artifact_v0"} →{" "}
+                    <strong>{item.outputArtifactId}</strong>
+                  </div>
+                )}
+
+                {item.sha256 && (
+                  <div
+                    className="truncate font-mono text-[10px]"
+                    title={item.sha256}
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    SHA-256: {item.sha256.slice(0, 16)}…
+                  </div>
+                )}
+
                 {item.summary && (
                   <p style={{ color: "var(--text-secondary)" }}>
                     {item.summary}
                   </p>
                 )}
 
+                {item.normalizations && item.normalizations.length > 0 && (
+                  <div
+                    className="rounded-lg border px-2 py-1.5 text-[10px]"
+                    style={{
+                      backgroundColor: "var(--status-run-bg)",
+                      borderColor: "var(--status-run-border)",
+                      color: "var(--status-run)",
+                    }}
+                  >
+                    <strong>Normalized:</strong> {item.normalizations.join("; ")}
+                  </div>
+                )}
+
                 {item.error && (
                   <p style={{ color: "var(--status-err)" }}>{item.error}</p>
                 )}
 
-                {item.options && Object.keys(item.options).length > 0 && (
-                  <pre
-                    className="overflow-x-auto rounded-lg border px-2 py-1.5 font-mono text-[10px]"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    {JSON.stringify(item.options, null, 2)}
-                  </pre>
-                )}
+                {(item.appliedParams ?? item.options) &&
+                  Object.keys(item.appliedParams ?? item.options ?? {}).length > 0 && (
+                    <pre
+                      className="overflow-x-auto rounded-lg border px-2 py-1.5 font-mono text-[10px]"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      {JSON.stringify(item.appliedParams ?? item.options, null, 2)}
+                    </pre>
+                  )}
 
                 {item.canRevert && (
                   <button

@@ -28,6 +28,8 @@ export async function mergePdfs(
     fileName: "merged.pdf",
     mimeType: "application/pdf",
     summary: `Merged ${files.length} PDFs (${totalPages} total pages).`,
+    appliedParams: { fileCount: files.length, files: files.map((f) => f.name) },
+    normalizations: [],
   };
 }
 
@@ -40,9 +42,14 @@ export async function splitPdf(
   const total = src.getPageCount();
   const mode = String(options.mode ?? "every_n");
   const base = stripExt(file.name);
+  const normalizations: string[] = [];
 
   if (mode === "ranges") {
-    const pages = parsePageSpec(String(options.ranges ?? "1"), total);
+    const rawRanges = typeof options.ranges === "string" ? options.ranges.trim() : "";
+    if (!rawRanges) {
+      throw new PdfToolError("MISSING_RANGES", 'Split mode "ranges" requires a non-empty "ranges" parameter (e.g. "1-3,5").');
+    }
+    const pages = parsePageSpec(rawRanges, total);
     const outDoc = await PDFDocument.create();
     const copied = await outDoc.copyPages(
       src,
@@ -54,10 +61,16 @@ export async function splitPdf(
       fileName: `${base}-split.pdf`,
       mimeType: "application/pdf",
       summary: `Extracted ${pages.length} page(s) into ${base}-split.pdf.`,
+      appliedParams: { mode, ranges: rawRanges, extractedPages: pages },
+      normalizations,
     };
   }
 
-  const step = mode === "each_page" ? 1 : Math.max(1, Number(options.everyN ?? 1));
+  const rawEveryN = Number(options.everyN ?? 1);
+  const step = mode === "each_page" ? 1 : Math.max(1, Math.round(rawEveryN));
+  if (mode === "every_n" && step !== rawEveryN) {
+    normalizations.push(`everyN clamped from ${rawEveryN} to ${step}`);
+  }
   const zip = new JSZip();
   let part = 1;
 
@@ -79,6 +92,8 @@ export async function splitPdf(
     fileName: `${base}-split.zip`,
     mimeType: "application/zip",
     summary: `Split ${total} pages into ${part - 1} PDF files (ZIP).`,
+    appliedParams: { mode, everyN: step, parts: part - 1 },
+    normalizations,
   };
 }
 
@@ -89,7 +104,12 @@ export async function removePages(
   const file = files[0];
   const src = await loadPdfSafe(file.bytes);
   const total = src.getPageCount();
-  const toRemove = new Set(parsePageSpec(String(options.pages ?? "1"), total));
+  const pageSpec = typeof options.pages === "string" ? options.pages.trim() : "";
+  if (!pageSpec) {
+    throw new PdfToolError("MISSING_PAGES", 'Specify which page(s) to remove (e.g. "2", "1,3-4", "odd", or "even").');
+  }
+  const removedList = parsePageSpec(pageSpec, total);
+  const toRemove = new Set(removedList);
   const keepIndices = Array.from({ length: total }, (_, i) => i + 1)
     .filter((p) => !toRemove.has(p))
     .map((p) => p - 1);
@@ -107,6 +127,8 @@ export async function removePages(
     fileName: `${stripExt(file.name)}-trimmed.pdf`,
     mimeType: "application/pdf",
     summary: `Removed ${toRemove.size} page(s); ${keepIndices.length} page(s) remaining.`,
+    appliedParams: { pages: pageSpec, removedPages: removedList },
+    normalizations: [],
   };
 }
 
@@ -117,7 +139,11 @@ export async function extractPages(
   const file = files[0];
   const src = await loadPdfSafe(file.bytes);
   const total = src.getPageCount();
-  const pages = parsePageSpec(String(options.pages ?? "1"), total);
+  const pageSpec = typeof options.pages === "string" ? options.pages.trim() : "";
+  if (!pageSpec) {
+    throw new PdfToolError("MISSING_PAGES", 'Specify which page(s) to extract (e.g. "1,3-5", "odd", or "even").');
+  }
+  const pages = parsePageSpec(pageSpec, total);
   const asZip = Boolean(options.asZip);
   const base = stripExt(file.name);
 
@@ -134,6 +160,8 @@ export async function extractPages(
       fileName: `${base}-extracted.zip`,
       mimeType: "application/zip",
       summary: `Extracted ${pages.length} individual PDF page(s) into a ZIP.`,
+      appliedParams: { pages: pageSpec, extractedPages: pages, asZip },
+      normalizations: [],
     };
   }
 
@@ -149,6 +177,8 @@ export async function extractPages(
     fileName: `${base}-extracted.pdf`,
     mimeType: "application/pdf",
     summary: `Extracted ${pages.length} page(s) into ${base}-extracted.pdf.`,
+    appliedParams: { pages: pageSpec, extractedPages: pages, asZip },
+    normalizations: [],
   };
 }
 
@@ -165,12 +195,25 @@ export async function organizePdf(
   if (rawOrder === "reverse") {
     order = Array.from({ length: total }, (_, i) => total - i);
   } else {
-    order = rawOrder
-      .split(",")
-      .map((s) => Number.parseInt(s.trim(), 10))
-      .filter((n) => !Number.isNaN(n) && n >= 1 && n <= total);
-    if (order.length === 0) {
+    const tokens = rawOrder.split(",").map((s) => s.trim()).filter(Boolean);
+    if (tokens.length === 0) {
       throw new PdfToolError("INVALID_ORDER", "Provide a valid comma-separated page order or 'reverse'.");
+    }
+    order = [];
+    const invalid: string[] = [];
+    for (const token of tokens) {
+      const n = Number(token);
+      if (!Number.isInteger(n) || n < 1 || n > total) {
+        invalid.push(token);
+      } else {
+        order.push(n);
+      }
+    }
+    if (invalid.length > 0) {
+      throw new PdfToolError(
+        "INVALID_ORDER",
+        `Invalid or out-of-range page number(s): ${invalid.join(", ")} (document has ${total} pages).`
+      );
     }
   }
 
@@ -185,7 +228,9 @@ export async function organizePdf(
     bytes: await outDoc.save(),
     fileName: `${stripExt(file.name)}-organized.pdf`,
     mimeType: "application/pdf",
-    summary: `Reorganized document (${order.length} pages).`,
+    summary: `Reorganized document (${order.length} pages: ${order.join(",")}).`,
+    appliedParams: { order: rawOrder, resolvedOrder: order },
+    normalizations: [],
   };
 }
 
@@ -194,9 +239,17 @@ export async function imagesToPdf(
   options: Record<string, unknown>,
   defaultName = "images.pdf"
 ): Promise<PdfProcessOutput> {
+  if (files.length === 0) {
+    throw new PdfToolError("NO_FILES", "Please upload at least one image file.");
+  }
   const doc = await PDFDocument.create();
   const pageSize = String(options.pageSize ?? "A4");
-  const margin = Math.max(0, Number(options.margin ?? 24));
+  const rawMargin = Number(options.margin ?? 24);
+  const margin = Number.isFinite(rawMargin) ? Math.max(0, Math.min(100, rawMargin)) : 24;
+  const normalizations: string[] = [];
+  if (options.margin !== undefined && margin !== rawMargin) {
+    normalizations.push(`margin clamped from ${rawMargin} to ${margin}`);
+  }
 
   for (const file of files) {
     let embedded;
@@ -205,10 +258,9 @@ export async function imagesToPdf(
     } else if (file.mimeType === "image/jpeg" || file.mimeType === "image/jpg") {
       embedded = await doc.embedJpg(file.bytes);
     } else {
-      // Fallback for WebP in browser via canvas -> PNG, or error in Node
       throw new PdfToolError(
         "UNSUPPORTED_IMAGE",
-        `Image "${file.name}" must be JPEG or PNG.`
+        `Image "${file.name}" must be JPEG or PNG (received "${file.mimeType || "unknown"}").`
       );
     }
 
@@ -240,5 +292,7 @@ export async function imagesToPdf(
     fileName: defaultName,
     mimeType: "application/pdf",
     summary: `Converted ${files.length} image(s) into ${defaultName}.`,
+    appliedParams: { pageSize, margin, imageCount: files.length },
+    normalizations,
   };
 }

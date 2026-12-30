@@ -19,7 +19,7 @@ export async function pdfToJpg(
   }
   const file = files[0];
   const dpi = Number(options.dpi ?? 150);
-  const format = String(options.format ?? "jpeg");
+  const format = String(options.format ?? "jpeg") === "png" ? "png" : "jpeg";
   const scale = dpi / 72;
 
   const pdfjs = await import("pdfjs-dist");
@@ -51,6 +51,8 @@ export async function pdfToJpg(
     fileName: `${base}-images.zip`,
     mimeType: "application/zip",
     summary: `Exported ${pdf.numPages} page(s) as ${ext.toUpperCase()} (${dpi} DPI).`,
+    appliedParams: { dpi, format },
+    normalizations: [],
   };
 }
 
@@ -81,6 +83,8 @@ export async function pdfToWord(
     mimeType:
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     summary: `Converted ${pages.length} PDF page(s) to Word (.docx).`,
+    appliedParams: { pageCount: pages.length },
+    normalizations: [],
   };
 }
 
@@ -117,6 +121,8 @@ export async function pdfToPowerpoint(
     mimeType:
       "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     summary: `Converted ${pages.length} PDF page(s) to PowerPoint (.pptx).`,
+    appliedParams: { slideCount: pages.length },
+    normalizations: [],
   };
 }
 
@@ -124,17 +130,35 @@ export async function pdfToExcel(
   files: InputFilePayload[]
 ): Promise<PdfProcessOutput> {
   const file = files[0];
-  const pages = await extractTextByPage(file.bytes);
-  const wb = XLSX.utils.book_new();
+  const pdfjs = await import("pdfjs-dist");
+  if (typeof window !== "undefined" && pdfjs.GlobalWorkerOptions) {
+    pdfjs.GlobalWorkerOptions.workerSrc = "/wasm/pdf.worker.min.mjs";
+  }
+  const pdf = await pdfjs.getDocument({
+    data: new Uint8Array(file.bytes),
+    useWorkerFetch: false,
+  }).promise;
 
-  pages.forEach((text, idx) => {
-    const rows = text
-      .split(/\s{2,}|\n/)
-      .filter(Boolean)
-      .map((cell) => [cell]);
+  const wb = XLSX.utils.book_new();
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    // Group text items by rounded Y coordinate into real multi-column rows
+    const rowMap = new Map<number, Array<{ x: number; str: string }>>();
+    for (const item of content.items) {
+      if (!("str" in item) || !item.str.trim()) continue;
+      const yBucket = Math.round(item.transform[5] / 4) * 4;
+      const list = rowMap.get(yBucket) ?? [];
+      list.push({ x: item.transform[4], str: item.str.trim() });
+      rowMap.set(yBucket, list);
+    }
+    const rows = Array.from(rowMap.entries())
+      .sort((a, b) => b[0] - a[0])
+      .map(([, cells]) => cells.sort((a, b) => a.x - b.x).map((c) => c.str));
+
     const ws = XLSX.utils.aoa_to_sheet(rows.length ? rows : [[""]]);
-    XLSX.utils.book_append_sheet(wb, ws, `Page_${idx + 1}`);
-  });
+    XLSX.utils.book_append_sheet(wb, ws, `Page_${i}`);
+  }
 
   const out = new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" }));
   return {
@@ -142,7 +166,9 @@ export async function pdfToExcel(
     fileName: `${stripExt(file.name)}.xlsx`,
     mimeType:
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    summary: `Extracted ${pages.length} sheet(s) into Excel (.xlsx).`,
+    summary: `Extracted ${pdf.numPages} sheet(s) into Excel (.xlsx).`,
+    appliedParams: { sheetCount: pdf.numPages },
+    normalizations: [],
   };
 }
 
@@ -151,20 +177,32 @@ export async function pdfToPdfa(
   options: Record<string, unknown>
 ): Promise<PdfProcessOutput> {
   const file = files[0];
-  const conformance = String(options.conformance ?? "2b");
+  const rawConf = String(options.conformance ?? "2b");
+  const conformance = rawConf === "1b" ? "1b" : "2b";
+  const normalizations: string[] = [];
+  if (rawConf !== conformance) {
+    normalizations.push(`conformance "${rawConf}" normalized to "2b"`);
+  }
+
   const doc = await loadPdfSafe(file.bytes);
-  doc.setProducer("I-Luv-PDF Archival Exporter");
-  doc.setSubject(`PDF/A-${conformance} normalized document`);
   const rebuilt = await PDFDocument.create();
   const copied = await rebuilt.copyPages(doc, doc.getPageIndices());
   copied.forEach((p) => rebuilt.addPage(p));
-  rebuilt.setSubject(`PDF/A-${conformance}`);
+
+  const title = doc.getTitle();
+  const author = doc.getAuthor();
+  if (title) rebuilt.setTitle(title);
+  if (author) rebuilt.setAuthor(author);
+  rebuilt.setProducer("I-Luv-PDF Archival Exporter");
+  rebuilt.setSubject(`PDF/A-${conformance} normalized document`);
 
   return {
     bytes: await rebuilt.save(),
     fileName: `${stripExt(file.name)}-pdfa.pdf`,
     mimeType: "application/pdf",
     summary: `Standardized ${copied.length} page(s) with PDF/A-${conformance} metadata.`,
+    appliedParams: { conformance },
+    normalizations,
   };
 }
 
@@ -176,7 +214,11 @@ export async function wordToPdf(
     file.bytes.byteOffset,
     file.bytes.byteOffset + file.bytes.byteLength
   ) as ArrayBuffer;
-  const result = await mammoth.extractRawText({ arrayBuffer });
+  const input =
+    typeof Buffer !== "undefined"
+      ? { buffer: Buffer.from(file.bytes) }
+      : { arrayBuffer };
+  const result = await mammoth.extractRawText(input);
   const lines = result.value.split(/\r?\n/);
 
   return {
@@ -184,6 +226,8 @@ export async function wordToPdf(
     fileName: `${stripExt(file.name)}.pdf`,
     mimeType: "application/pdf",
     summary: `Converted Word document "${file.name}" to PDF.`,
+    appliedParams: { sourceFile: file.name },
+    normalizations: [],
   };
 }
 
@@ -205,6 +249,8 @@ export async function excelToPdf(
     fileName: `${stripExt(file.name)}.pdf`,
     mimeType: "application/pdf",
     summary: `Converted ${wb.SheetNames.length} Excel sheet(s) to PDF.`,
+    appliedParams: { sheetNames: wb.SheetNames },
+    normalizations: [],
   };
 }
 
@@ -215,7 +261,11 @@ export async function powerpointToPdf(
   const zip = await JSZip.loadAsync(file.bytes);
   const slideFiles = Object.keys(zip.files)
     .filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k))
-    .sort();
+    .sort((a, b) => {
+      const numA = Number.parseInt(a.match(/slide(\d+)\.xml$/)?.[1] ?? "0", 10);
+      const numB = Number.parseInt(b.match(/slide(\d+)\.xml$/)?.[1] ?? "0", 10);
+      return numA - numB;
+    });
 
   const lines: string[] = [];
   for (let i = 0; i < slideFiles.length; i++) {
@@ -234,6 +284,8 @@ export async function powerpointToPdf(
     fileName: `${stripExt(file.name)}.pdf`,
     mimeType: "application/pdf",
     summary: `Converted ${slideFiles.length} PowerPoint slide(s) to PDF.`,
+    appliedParams: { slideCount: slideFiles.length },
+    normalizations: [],
   };
 }
 
@@ -244,7 +296,16 @@ export async function htmlToPdf(
   const rawHtml =
     files.length > 0
       ? new TextDecoder().decode(files[0].bytes)
-      : String(options.html ?? "<p>Hello I-Luv-PDF</p>");
+      : typeof options.html === "string"
+        ? options.html.trim()
+        : "";
+
+  if (!rawHtml) {
+    throw new PdfToolError(
+      "MISSING_HTML",
+      "Provide either an uploaded HTML file or non-empty HTML content."
+    );
+  }
 
   // Strip HTML tags cleanly for deterministic local/edge PDF rendering
   const text = rawHtml
@@ -260,5 +321,10 @@ export async function htmlToPdf(
     fileName: "webpage.pdf",
     mimeType: "application/pdf",
     summary: "Converted HTML content to PDF.",
+    appliedParams: {
+      source: files.length > 0 ? files[0].name : "inline-html",
+      htmlLength: rawHtml.length,
+    },
+    normalizations: [],
   };
 }

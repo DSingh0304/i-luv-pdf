@@ -6,8 +6,19 @@ import type { InputFilePayload, PdfProcessOutput } from "../tools/types";
 export interface AuditEntry {
   id: string;
   toolSlug: string;
+  toolVersion?: string;
   label: string;
   options: Record<string, unknown>;
+  appliedParams?: Record<string, unknown>;
+  normalizations?: string[];
+  inputArtifactIds?: string[];
+  outputArtifactId?: string;
+  inputSha256?: string;
+  sha256?: string;
+  pagesBefore?: number;
+  pagesAfter?: number;
+  sizeBefore?: number;
+  sizeAfter?: number;
   reverted: boolean;
   summary: string;
   durationMs: number;
@@ -31,7 +42,8 @@ export async function countPdfPages(bytes: Uint8Array): Promise<number> {
 }
 
 /**
- * Replays all non-reverted audit entries deterministically from immutable v0.
+ * Replays all non-reverted audit entries deterministically from immutable artifact_v0
+ * assigning fresh immutable artifact IDs (artifact_v1, artifact_v2, ...).
  */
 export async function replayFromOriginal(
   originalFiles: InputFilePayload[],
@@ -47,7 +59,10 @@ export async function replayFromOriginal(
         bytes: first.bytes,
         fileName: first.name,
         mimeType: first.mimeType,
-        summary: "Original document (v0)",
+        summary: "Original document (artifact_v0)",
+        outputArtifactId: "artifact_v0",
+        pagesAfter: pages,
+        sizeAfter: first.bytes.length,
         durationMs: 0,
       },
       pageCount: pages,
@@ -55,10 +70,22 @@ export async function replayFromOriginal(
   }
 
   let currentInputs = originalFiles;
+  let currentArtifactId = "artifact_v0";
   let lastOutput: PdfProcessOutput | null = null;
 
-  for (const step of active) {
-    lastOutput = await processTool(step.toolSlug, currentInputs, step.options);
+  for (let i = 0; i < active.length; i++) {
+    const step = active[i];
+    const nextArtifactId = `artifact_v${i + 1}`;
+    const inputArtifactIds =
+      i === 0 && originalFiles.length > 1 && (step.toolSlug === "merge-pdf" || step.toolSlug === "compare-pdf")
+        ? originalFiles.map((_, idx) => `artifact_v0_${idx}`)
+        : [currentArtifactId];
+
+    lastOutput = await processTool(step.toolSlug, currentInputs, step.options, undefined, {
+      inputArtifactIds,
+      outputArtifactId: nextArtifactId,
+    });
+    currentArtifactId = nextArtifactId;
     currentInputs = [
       {
         name: lastOutput.fileName,
@@ -92,27 +119,51 @@ export async function applyPlannedActions(
       ]
     : state.originalFiles;
 
+  let currentArtifactId =
+    state.currentOutput?.outputArtifactId ??
+    `artifact_v${state.auditTrail.filter((e) => !e.reverted).length}`;
   let lastOutput = state.currentOutput;
 
   for (const action of actions) {
-    const stepInputs =
+    const useAllOriginals =
       nextTrail.length === 0 &&
       (action.toolSlug === "merge-pdf" || action.toolSlug === "compare-pdf") &&
-      state.originalFiles.length >= 2
-        ? state.originalFiles
-        : currentInputs;
+      state.originalFiles.length >= 2;
 
-    const out = await processTool(action.toolSlug, stepInputs, action.options);
+    const stepInputs = useAllOriginals ? state.originalFiles : currentInputs;
+    const inputArtifactIds = useAllOriginals
+      ? state.originalFiles.map((_, idx) => `artifact_v0_${idx}`)
+      : [currentArtifactId];
+    const nextArtifactId = `artifact_v${nextTrail.length + 1}`;
+
+    const out = await processTool(action.toolSlug, stepInputs, action.options, undefined, {
+      inputArtifactIds,
+      outputArtifactId: nextArtifactId,
+      strictValidation: true,
+    });
+
     nextTrail.push({
       id: action.id,
       toolSlug: action.toolSlug,
+      toolVersion: out.toolVersion,
       label: action.label,
       options: action.options,
+      appliedParams: out.appliedParams,
+      normalizations: out.normalizations,
+      inputArtifactIds: out.inputArtifactIds,
+      outputArtifactId: out.outputArtifactId,
+      inputSha256: out.inputSha256,
+      sha256: out.sha256,
+      pagesBefore: out.pagesBefore,
+      pagesAfter: out.pagesAfter,
+      sizeBefore: out.sizeBefore,
+      sizeAfter: out.sizeAfter,
       reverted: false,
       summary: out.summary,
       durationMs: out.durationMs ?? 0,
     });
     lastOutput = out;
+    currentArtifactId = nextArtifactId;
     currentInputs = [
       {
         name: out.fileName,

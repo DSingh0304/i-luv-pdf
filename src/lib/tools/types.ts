@@ -56,6 +56,25 @@ export interface PdfProcessOutput {
   summary: string;
   fromCache?: boolean;
   durationMs?: number;
+  // Source-of-truth verification & audit receipt fields
+  toolSlug?: string;
+  toolVersion?: string;
+  inputArtifactIds?: string[];
+  outputArtifactId?: string;
+  inputSha256?: string;
+  sha256?: string;
+  appliedParams?: Record<string, unknown>;
+  normalizations?: string[];
+  pagesBefore?: number;
+  pagesAfter?: number;
+  sizeBefore?: number;
+  sizeAfter?: number;
+}
+
+export interface ProcessExecutionContext {
+  inputArtifactIds?: string[];
+  outputArtifactId?: string;
+  strictValidation?: boolean;
 }
 
 export class PdfToolError extends Error {

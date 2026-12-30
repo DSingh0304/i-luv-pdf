@@ -1,5 +1,5 @@
 import { degrees, rgb, StandardFonts } from "pdf-lib";
-import type { InputFilePayload, PdfProcessOutput } from "../tools/types";
+import { PdfToolError, type InputFilePayload, type PdfProcessOutput } from "../tools/types";
 import { loadPdfSafe, parsePageSpec, stripExt } from "./utils";
 
 export async function rotatePdf(
@@ -8,23 +8,39 @@ export async function rotatePdf(
 ): Promise<PdfProcessOutput> {
   const file = files[0];
   const doc = await loadPdfSafe(file.bytes);
-  const angle = Number(options.angle ?? 90);
-  const targetPages = new Set(
-    parsePageSpec(String(options.pages ?? "all"), doc.getPageCount())
-  );
+  const rawAngle = Number(options.angle);
+  if (!Number.isFinite(rawAngle)) {
+    throw new PdfToolError("INVALID_ANGLE", `Invalid rotation angle "${String(options.angle)}". Use 90, 180, or 270.`);
+  }
+  const normalizations: string[] = [];
+  const angle = ((rawAngle % 360) + 360) % 360;
+  if (angle !== rawAngle) {
+    normalizations.push(`angle normalized from ${rawAngle}° to ${angle}°`);
+  }
+  const pageSpec = String(options.pages ?? "all").trim() || "all";
+  const targetPages = new Set(parsePageSpec(pageSpec, doc.getPageCount()));
 
   doc.getPages().forEach((page, idx) => {
     if (targetPages.has(idx + 1)) {
       const current = page.getRotation().angle;
-      page.setRotation(degrees((current + angle) % 360));
+      const nextAngle = (((current + angle) % 360) + 360) % 360;
+      page.setRotation(degrees(nextAngle));
     }
   });
+
+  const appliedParams = {
+    angle,
+    pages: pageSpec,
+    rotatedPages: Array.from(targetPages).sort((a, b) => a - b),
+  };
 
   return {
     bytes: await doc.save(),
     fileName: `${stripExt(file.name)}-rotated.pdf`,
     mimeType: "application/pdf",
     summary: `Rotated ${targetPages.size} page(s) by ${angle}°.`,
+    appliedParams,
+    normalizations,
   };
 }
 
@@ -35,23 +51,51 @@ export async function addPageNumbers(
   const file = files[0];
   const doc = await loadPdfSafe(file.bytes);
   const font = await doc.embedFont(StandardFonts.Helvetica);
-  const position = String(options.position ?? "bottom-center");
-  const startAt = Number(options.startAt ?? 1);
-  const pages = doc.getPages();
+  const normalizations: string[] = [];
 
+  const allowedPositions = new Set([
+    "bottom-center",
+    "bottom-right",
+    "bottom-left",
+    "top-center",
+    "top-right",
+    "top-left",
+  ]);
+  const rawPos = String(options.position ?? "bottom-center");
+  const position = allowedPositions.has(rawPos) ? rawPos : "bottom-center";
+  if (position !== rawPos) {
+    normalizations.push(`position "${rawPos}" normalized to "bottom-center"`);
+  }
+
+  const rawStart = Number(options.startAt ?? 1);
+  const startAt = Number.isFinite(rawStart) ? Math.max(1, Math.round(rawStart)) : 1;
+  if (startAt !== rawStart && options.startAt !== undefined) {
+    normalizations.push(`startAt clamped from ${rawStart} to ${startAt}`);
+  }
+
+  const format = typeof options.format === "string" && options.format.trim()
+    ? options.format.trim()
+    : "{n}";
+  const pages = doc.getPages();
+  const pageSpec = String(options.pages ?? "all").trim() || "all";
+  const targetPages = new Set(parsePageSpec(pageSpec, pages.length));
+
+  let stamped = 0;
   pages.forEach((page, idx) => {
+    if (!targetPages.has(idx + 1)) return;
+    stamped++;
     const { width, height } = page.getSize();
-    const label = `${startAt + idx}`;
+    const num = startAt + idx;
+    const label = format
+      .replace(/\{n\}/g, String(num))
+      .replace(/\{total\}/g, String(pages.length));
     const textWidth = font.widthOfTextAtSize(label, 11);
+
     let x = (width - textWidth) / 2;
     let y = 24;
-
-    if (position === "bottom-right") {
-      x = width - textWidth - 32;
-    } else if (position === "top-right") {
-      x = width - textWidth - 32;
-      y = height - 32;
-    }
+    if (position.endsWith("right")) x = width - textWidth - 32;
+    else if (position.endsWith("left")) x = 32;
+    if (position.startsWith("top")) y = height - 32;
 
     page.drawText(label, {
       x,
@@ -66,20 +110,30 @@ export async function addPageNumbers(
     bytes: await doc.save(),
     fileName: `${stripExt(file.name)}-numbered.pdf`,
     mimeType: "application/pdf",
-    summary: `Added page numbers to ${pages.length} page(s).`,
+    summary: `Added page numbers to ${stamped} page(s) (${position}, start=${startAt}).`,
+    appliedParams: { position, startAt, format, pages: pageSpec },
+    normalizations,
   };
 }
 
-function hexToRgbTuple(hex: unknown): [number, number, number] {
+function hexToRgbTuple(hex: unknown): { rgb: [number, number, number]; hex: string; normalized: boolean } {
   const raw = String(hex ?? "#D91E47").trim().replace(/^#/, "");
   if (/^[0-9a-fA-F]{6}$/.test(raw)) {
-    return [
-      Number.parseInt(raw.slice(0, 2), 16) / 255,
-      Number.parseInt(raw.slice(2, 4), 16) / 255,
-      Number.parseInt(raw.slice(4, 6), 16) / 255,
-    ];
+    return {
+      rgb: [
+        Number.parseInt(raw.slice(0, 2), 16) / 255,
+        Number.parseInt(raw.slice(2, 4), 16) / 255,
+        Number.parseInt(raw.slice(4, 6), 16) / 255,
+      ],
+      hex: `#${raw.toUpperCase()}`,
+      normalized: false,
+    };
   }
-  return [0.85, 0.12, 0.28];
+  return {
+    rgb: [0.85, 0.12, 0.28],
+    hex: "#D91E47",
+    normalized: hex !== undefined && String(hex).trim() !== "",
+  };
 }
 
 export async function addWatermark(
@@ -89,21 +143,60 @@ export async function addWatermark(
   const file = files[0];
   const doc = await loadPdfSafe(file.bytes);
   const font = await doc.embedFont(StandardFonts.HelveticaBold);
-  const text = String(options.text ?? "CONFIDENTIAL");
-  const opacity = Math.min(1, Math.max(0.05, Number(options.opacity ?? 0.25)));
-  const angle = Number.isFinite(Number(options.angle)) ? Number(options.angle) : 35;
-  const colorRgb = hexToRgbTuple(options.color);
-  const color = rgb(colorRgb[0], colorRgb[1], colorRgb[2]);
-  const position = String(options.position ?? "center");
-  const tiled = Boolean(options.tiled);
-  const tileGap = Math.max(80, Math.min(400, Number(options.tileGap ?? 180)));
-  const fontSizeOverride = Number(options.fontSize ?? 0);
-  const pageSpec = String(options.pages ?? "all");
+  const normalizations: string[] = [];
+
   const imageDataUrl =
     typeof options.imageDataUrl === "string" && options.imageDataUrl.startsWith("data:image/")
       ? options.imageDataUrl
       : null;
-  const imageScale = Math.max(0.05, Math.min(1.5, Number(options.imageScale ?? 0.35)));
+
+  const hasTextField = typeof options.text === "string" && options.text.trim().length > 0;
+  if (!hasTextField && !imageDataUrl) {
+    throw new PdfToolError(
+      "MISSING_WATERMARK_TEXT",
+      'Watermark text is required. Pass an explicit "text" value (or "imageDataUrl") — default preset substitution is disabled.'
+    );
+  }
+  const text = hasTextField ? String(options.text).trim() : "";
+
+  const rawOpacity = options.opacity !== undefined ? Number(options.opacity) : 0.25;
+  const opacity = Number.isFinite(rawOpacity)
+    ? Math.min(1, Math.max(0.05, rawOpacity))
+    : 0.25;
+  if (options.opacity !== undefined && (!Number.isFinite(rawOpacity) || opacity !== rawOpacity)) {
+    normalizations.push(`opacity clamped from ${String(options.opacity)} to ${opacity}`);
+  }
+
+  const rawAngle = options.angle !== undefined ? Number(options.angle) : 35;
+  const angle = Number.isFinite(rawAngle) ? Math.max(-180, Math.min(180, rawAngle)) : 35;
+  if (options.angle !== undefined && (!Number.isFinite(rawAngle) || angle !== rawAngle)) {
+    normalizations.push(`angle clamped from ${String(options.angle)} to ${angle}`);
+  }
+
+  const parsedColor = hexToRgbTuple(options.color);
+  if (parsedColor.normalized) {
+    normalizations.push(`invalid color "${String(options.color)}" normalized to ${parsedColor.hex}`);
+  }
+  const color = rgb(parsedColor.rgb[0], parsedColor.rgb[1], parsedColor.rgb[2]);
+
+  const position = String(options.position ?? "center");
+  const tiled = Boolean(options.tiled);
+  const rawTileGap = options.tileGap !== undefined ? Number(options.tileGap) : 180;
+  const tileGap = Number.isFinite(rawTileGap) ? Math.max(80, Math.min(400, rawTileGap)) : 180;
+  if (options.tileGap !== undefined && tileGap !== rawTileGap) {
+    normalizations.push(`tileGap clamped from ${String(options.tileGap)} to ${tileGap}`);
+  }
+
+  const fontSizeOverride = Number(options.fontSize ?? 0);
+  const pageSpec = String(options.pages ?? "all").trim() || "all";
+
+  const rawImageScale = options.imageScale !== undefined ? Number(options.imageScale) : 0.35;
+  const imageScale = Number.isFinite(rawImageScale)
+    ? Math.max(0.05, Math.min(1.5, rawImageScale))
+    : 0.35;
+  if (options.imageScale !== undefined && imageScale !== rawImageScale) {
+    normalizations.push(`imageScale clamped from ${String(options.imageScale)} to ${imageScale}`);
+  }
 
   const allPages = doc.getPages();
   const targetPages = new Set(parsePageSpec(pageSpec, allPages.length));
@@ -137,6 +230,7 @@ export async function addWatermark(
   };
 
   let stampedCount = 0;
+  let lastComputedFontSize = fontSizeOverride;
 
   allPages.forEach((page, idx) => {
     if (!targetPages.has(idx + 1)) return;
@@ -179,6 +273,7 @@ export async function addWatermark(
       fontSizeOverride >= 10 && fontSizeOverride <= 140
         ? fontSizeOverride
         : Math.max(24, Math.min(54, width / 10));
+    lastComputedFontSize = Math.round(fontSize * 10) / 10;
     const textWidth = font.widthOfTextAtSize(text, fontSize);
     const textHeight = fontSize * 0.8;
 
@@ -213,11 +308,27 @@ export async function addWatermark(
   });
 
   const label = embeddedImage ? "image logo" : `"${text}"`;
+  const appliedParams: Record<string, unknown> = embeddedImage
+    ? { mode: "image", imageScale, opacity, angle, position, tiled, tileGap, pages: pageSpec }
+    : {
+        text,
+        opacity,
+        angle,
+        color: parsedColor.hex,
+        position,
+        tiled,
+        tileGap,
+        fontSize: lastComputedFontSize,
+        pages: pageSpec,
+      };
+
   return {
     bytes: await doc.save(),
     fileName: `${stripExt(file.name)}-watermarked.pdf`,
     mimeType: "application/pdf",
     summary: `Applied ${label} watermark${tiled ? " (tiled)" : ""} to ${stampedCount} of ${allPages.length} page(s).`,
+    appliedParams,
+    normalizations,
   };
 }
 
@@ -227,21 +338,47 @@ export async function cropPdf(
 ): Promise<PdfProcessOutput> {
   const file = files[0];
   const doc = await loadPdfSafe(file.bytes);
-  const margin = Math.max(0, Number(options.marginPt ?? 36));
+  const normalizations: string[] = [];
 
-  for (const page of doc.getPages()) {
+  const rawMargin = Number(options.marginPt ?? 36);
+  if (!Number.isFinite(rawMargin) || rawMargin < 0) {
+    throw new PdfToolError("INVALID_MARGIN", `Invalid crop margin "${String(options.marginPt)}".`);
+  }
+  const margin = Math.min(200, rawMargin);
+  if (margin !== rawMargin) {
+    normalizations.push(`marginPt clamped from ${rawMargin} to ${margin}`);
+  }
+
+  const pageSpec = String(options.pages ?? "all").trim() || "all";
+  const allPages = doc.getPages();
+  const targetPages = new Set(parsePageSpec(pageSpec, allPages.length));
+  let clampedMinBox = false;
+
+  allPages.forEach((page, idx) => {
+    if (!targetPages.has(idx + 1)) return;
     const { width, height } = page.getSize();
-    const newW = Math.max(40, width - margin * 2);
-    const newH = Math.max(40, height - margin * 2);
+    const rawNewW = width - margin * 2;
+    const rawNewH = height - margin * 2;
+    const newW = Math.max(40, rawNewW);
+    const newH = Math.max(40, rawNewH);
+    if (newW !== rawNewW || newH !== rawNewH) {
+      clampedMinBox = true;
+    }
     page.setCropBox(margin, margin, newW, newH);
     page.setMediaBox(margin, margin, newW, newH);
+  });
+
+  if (clampedMinBox) {
+    normalizations.push("crop box clamped to minimum 40×40 pt");
   }
 
   return {
     bytes: await doc.save(),
     fileName: `${stripExt(file.name)}-cropped.pdf`,
     mimeType: "application/pdf",
-    summary: `Cropped ${margin}pt from all margins across ${doc.getPageCount()} page(s).`,
+    summary: `Cropped ${margin}pt from all margins across ${targetPages.size} page(s).`,
+    appliedParams: { marginPt: margin, pages: pageSpec },
+    normalizations,
   };
 }
 
@@ -251,17 +388,94 @@ export async function editPdf(
 ): Promise<PdfProcessOutput> {
   const file = files[0];
   const doc = await loadPdfSafe(file.bytes);
-  const font = await doc.embedFont(StandardFonts.HelveticaBold);
+  const normalizations: string[] = [];
   const pages = doc.getPages();
-  const pageIdx = Math.min(
-    pages.length - 1,
-    Math.max(0, Number(options.page ?? 1) - 1)
-  );
-  const text = String(options.text ?? "Approved");
+
+  const findText = typeof options.findText === "string" ? options.findText : undefined;
+  const replaceText = typeof options.replaceText === "string" ? options.replaceText : undefined;
+
+  // Mode 1: Find & Replace text using pdfjs-dist coordinates
+  if (findText !== undefined && replaceText !== undefined) {
+    if (!findText.trim()) {
+      throw new PdfToolError("EMPTY_FIND_TEXT", "findText cannot be empty.");
+    }
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const pdfjs = await import("pdfjs-dist");
+    if (typeof window !== "undefined" && pdfjs.GlobalWorkerOptions) {
+      pdfjs.GlobalWorkerOptions.workerSrc = "/wasm/pdf.worker.min.mjs";
+    }
+    const pdfJsDoc = await pdfjs.getDocument({
+      data: new Uint8Array(file.bytes),
+      useWorkerFetch: false,
+    }).promise;
+
+    let replacements = 0;
+    for (let i = 0; i < pdfJsDoc.numPages; i++) {
+      const pdfPage = await pdfJsDoc.getPage(i + 1);
+      const textContent = await pdfPage.getTextContent();
+      const targetPage = pages[i];
+      for (const item of textContent.items) {
+        if (!("str" in item) || !item.str.includes(findText)) continue;
+        const tx = item.transform[4];
+        const ty = item.transform[5];
+        const itemW = Math.max(item.width || 0, findText.length * 6);
+        const itemH = Math.max(Math.abs(item.height || 0), Math.abs(item.transform[3] || 11), 10);
+        const updated = item.str.split(findText).join(replaceText);
+
+        targetPage.drawRectangle({
+          x: tx - 1,
+          y: ty - 2,
+          width: itemW + 4,
+          height: itemH + 4,
+          color: rgb(1, 1, 1),
+        });
+        targetPage.drawText(updated, {
+          x: tx,
+          y: ty,
+          size: itemH,
+          font,
+          color: rgb(0.08, 0.1, 0.16),
+        });
+        replacements++;
+      }
+    }
+
+    if (replacements === 0) {
+      throw new PdfToolError(
+        "TEXT_NOT_FOUND",
+        `Could not find "${findText}" in the PDF.`
+      );
+    }
+
+    return {
+      bytes: await doc.save(),
+      fileName: `${stripExt(file.name)}-edited.pdf`,
+      mimeType: "application/pdf",
+      summary: `Replaced ${replacements} occurrence(s) of "${findText}" with "${replaceText}".`,
+      appliedParams: { findText, replaceText, replacements },
+      normalizations,
+    };
+  }
+
+  // Mode 2: Insert text at explicit coordinates
+  const rawText = typeof options.text === "string" ? options.text.trim() : "";
+  if (!rawText) {
+    throw new PdfToolError(
+      "MISSING_EDIT_TEXT",
+      'Provide either "text" to insert or both "findText" and "replaceText".'
+    );
+  }
+
+  const font = await doc.embedFont(StandardFonts.HelveticaBold);
+  const requestedPage = Number(options.page ?? 1);
+  const pageIdx = Math.min(pages.length - 1, Math.max(0, Math.round(requestedPage) - 1));
+  if (pageIdx + 1 !== requestedPage && options.page !== undefined) {
+    normalizations.push(`page clamped from ${requestedPage} to ${pageIdx + 1}`);
+  }
   const x = Number(options.x ?? 50);
   const y = Number(options.y ?? 740);
 
-  pages[pageIdx].drawText(text, {
+  pages[pageIdx].drawText(rawText, {
     x,
     y,
     size: 14,
@@ -273,6 +487,8 @@ export async function editPdf(
     bytes: await doc.save(),
     fileName: `${stripExt(file.name)}-edited.pdf`,
     mimeType: "application/pdf",
-    summary: `Inserted text annotation on page ${pageIdx + 1}.`,
+    summary: `Inserted text "${rawText}" on page ${pageIdx + 1}.`,
+    appliedParams: { text: rawText, page: pageIdx + 1, x, y },
+    normalizations,
   };
 }

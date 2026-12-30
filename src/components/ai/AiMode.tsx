@@ -16,6 +16,11 @@ import {
   Plus,
   X,
 } from "lucide-react";
+import {
+  buildClarificationSpec,
+  type ClarificationReply,
+  type OrchestrationResponse,
+} from "@/lib/ai/orchestrator";
 import type { PlannedToolAction } from "@/lib/ai/planner";
 import {
   createDownloadUrl,
@@ -30,10 +35,16 @@ import {
   type AuditEntry,
 } from "@/lib/pdf/audit-session";
 import { processTool } from "@/lib/pdf/processors";
+import { extractTextByPage } from "@/lib/pdf/utils";
 import type { InputFilePayload, PdfProcessOutput } from "@/lib/tools/types";
 import { FileDropzone, type DropzoneFileItem } from "../ui/FileDropzone";
 import { AuditTrailPanel, type AuditLogItem } from "./AuditTrailPanel";
-import { ChatMessageList, type ChatMessage } from "./ChatMessageList";
+import {
+  ChatMessageList,
+  type ChatMessage,
+  type PendingClarification,
+  type PendingConfirmation,
+} from "./ChatMessageList";
 
 interface LoadedPdf {
   id: string;
@@ -69,6 +80,8 @@ export function AiMode() {
   const [busy, setBusy] = useState(false);
   const [thinkingLabel, setThinkingLabel] = useState("");
   const [quotaResetAt, setQuotaResetAt] = useState<string | null>(null);
+  const [pendingClarification, setPendingClarification] =
+    useState<PendingClarification | null>(null);
 
   // Immutable v0-compatible execution state + rich audit log for UI
   const [currentOutput, setCurrentOutput] = useState<PdfProcessOutput | null>(null);
@@ -226,6 +239,7 @@ export function AiMode() {
     if (next.length === 0) {
       setSessionStarted(false);
       setMessages([]);
+      setPendingClarification(null);
       setCurrentOutput(null);
       setCurrentPageCount(0);
       setRevertEntries([]);
@@ -276,6 +290,7 @@ export function AiMode() {
     setCurrentPageCount(pdfs[0].pageCount);
     setRevertEntries([]);
     setAuditLog([]);
+    setPendingClarification(null);
     setMessages([
       {
         id: makeId("msg"),
@@ -289,9 +304,459 @@ export function AiMode() {
     ]);
   };
 
+  const executeActions = async (actions: PlannedToolAction[], source: string) => {
+    let workingInputs: InputFilePayload[] = currentOutput
+      ? [
+          {
+            name: currentOutput.fileName,
+            mimeType: currentOutput.mimeType,
+            bytes: currentOutput.bytes,
+          },
+        ]
+      : pdfs.map((p) => p.payload);
+
+    let currentArtifactId =
+      currentOutput?.outputArtifactId ??
+      `artifact_v${revertEntries.filter((e) => !e.reverted).length}`;
+    let lastOut: PdfProcessOutput | null = currentOutput;
+    let nextRevertEntries = [...revertEntries];
+    const receiptLines: string[] = [];
+
+    for (const action of actions) {
+      const useAllOriginals =
+        nextRevertEntries.length === 0 &&
+        (action.toolSlug === "merge-pdf" || action.toolSlug === "compare-pdf") &&
+        pdfs.length >= 2;
+
+      const stepInputs = useAllOriginals
+        ? pdfs.map((p) => p.payload)
+        : workingInputs;
+      const inputArtifactIds = useAllOriginals
+        ? pdfs.map((_, idx) => `artifact_v0_${idx}`)
+        : [currentArtifactId];
+      const outputArtifactId = `artifact_v${nextRevertEntries.length + 1}`;
+      const targets = stepInputs.map((f) => f.name);
+
+      setThinkingLabel(`Running ${action.label}...`);
+      setAuditLog((prev) => [
+        ...prev,
+        {
+          id: action.id,
+          timestamp: formatTime(new Date()),
+          toolSlug: action.toolSlug,
+          label: action.label,
+          targets,
+          status: "running",
+          options: action.options,
+          inputArtifactIds,
+          outputArtifactId,
+          canRevert: false,
+        },
+      ]);
+
+      try {
+        const out = await processTool(
+          action.toolSlug,
+          stepInputs,
+          action.options,
+          undefined,
+          {
+            inputArtifactIds,
+            outputArtifactId,
+            strictValidation: true,
+          }
+        );
+        lastOut = out;
+        currentArtifactId = outputArtifactId;
+        workingInputs = [
+          { name: out.fileName, mimeType: out.mimeType, bytes: out.bytes },
+        ];
+        nextRevertEntries = [
+          ...nextRevertEntries,
+          {
+            id: action.id,
+            toolSlug: action.toolSlug,
+            toolVersion: out.toolVersion,
+            label: action.label,
+            options: action.options,
+            appliedParams: out.appliedParams,
+            normalizations: out.normalizations,
+            inputArtifactIds: out.inputArtifactIds,
+            outputArtifactId: out.outputArtifactId,
+            inputSha256: out.inputSha256,
+            sha256: out.sha256,
+            pagesBefore: out.pagesBefore,
+            pagesAfter: out.pagesAfter,
+            sizeBefore: out.sizeBefore,
+            sizeAfter: out.sizeAfter,
+            reverted: false,
+            summary: out.summary,
+            durationMs: out.durationMs ?? 0,
+          },
+        ];
+
+        const sizeDelta =
+          out.sizeBefore !== undefined && out.sizeAfter !== undefined
+            ? `${formatBytes(out.sizeBefore)} → ${formatBytes(out.sizeAfter)}`
+            : formatBytes(out.bytes.length);
+        const pageDelta =
+          out.pagesBefore !== undefined && out.pagesAfter !== undefined && out.pagesAfter > 0
+            ? `${out.pagesBefore}p → ${out.pagesAfter}p`
+            : "";
+        const normNote =
+          out.normalizations && out.normalizations.length > 0
+            ? ` | Normalized: ${out.normalizations.join("; ")}`
+            : "";
+        receiptLines.push(
+          `• ${out.toolSlug}@${out.toolVersion ?? "1.0.0"} (${inputArtifactIds.join(", ")} → ${outputArtifactId}) · SHA-256: ${out.sha256?.slice(0, 12) ?? "n/a"} · ${sizeDelta}${pageDelta ? ` · ${pageDelta}` : ""}\n  Applied: ${JSON.stringify(out.appliedParams ?? action.options)}${normNote}`
+        );
+
+        setAuditLog((prev) =>
+          prev.map((item) =>
+            item.id === action.id
+              ? {
+                  ...item,
+                  status: "done",
+                  toolVersion: out.toolVersion,
+                  summary: out.summary,
+                  appliedParams: out.appliedParams,
+                  normalizations: out.normalizations,
+                  inputArtifactIds: out.inputArtifactIds,
+                  outputArtifactId: out.outputArtifactId,
+                  sha256: out.sha256,
+                  pagesBefore: out.pagesBefore,
+                  pagesAfter: out.pagesAfter,
+                  sizeBefore: out.sizeBefore,
+                  sizeAfter: out.sizeAfter,
+                  durationMs: out.durationMs ?? 0,
+                  canRevert: true,
+                }
+              : item
+          )
+        );
+      } catch (stepErr) {
+        const msg =
+          stepErr instanceof Error ? stepErr.message : "Operation failed.";
+        setAuditLog((prev) =>
+          prev.map((item) =>
+            item.id === action.id
+              ? {
+                  ...item,
+                  status: "failed",
+                  error: msg,
+                  canRevert: false,
+                }
+              : item
+          )
+        );
+        throw new Error(`${action.label} failed on ${inputArtifactIds.join(", ")}: ${msg}`);
+      }
+    }
+
+    setRevertEntries(nextRevertEntries);
+
+    if (lastOut) {
+      const nextPageCount =
+        lastOut.mimeType === "application/pdf"
+          ? await countPdfPages(lastOut.bytes)
+          : 0;
+      setCurrentOutput(lastOut);
+      setCurrentPageCount(nextPageCount);
+
+      const url = trackUrl(lastOut.bytes, lastOut.mimeType);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId("msg"),
+          role: "assistant",
+          content: `Verified execution complete:\n${receiptLines.join("\n")}\n\n${lastOut.summary}`,
+          timestamp: formatTime(new Date()),
+          source,
+          attachments: [
+            {
+              fileName: lastOut.fileName,
+              mimeType: lastOut.mimeType,
+              sizeBytes: lastOut.bytes.length,
+              pageCount: nextPageCount > 0 ? nextPageCount : undefined,
+              summary: lastOut.summary,
+              downloadUrl: url,
+              durationMs: lastOut.durationMs,
+              artifactId: lastOut.outputArtifactId,
+              sha256: lastOut.sha256,
+            },
+          ],
+        },
+      ]);
+    }
+  };
+
+  const runLocalInspection = async (
+    reqs: NonNullable<OrchestrationResponse["inspectionRequests"]>
+  ): Promise<Array<{ tool: string; result: string }>> => {
+    const targetBytes = currentOutput?.bytes ?? pdfs[0]?.payload.bytes;
+    if (!targetBytes) return [];
+    const pagesText = await extractTextByPage(targetBytes).catch(() => [] as string[]);
+    const observations: Array<{ tool: string; result: string }> = [];
+
+    for (const req of reqs) {
+      if (req.tool === "read_page") {
+        const p = Math.max(1, Math.min(pagesText.length || 1, Number(req.params.page ?? 1)));
+        const excerpt = (pagesText[p - 1] ?? "").trim().slice(0, 800);
+        observations.push({
+          tool: "read_page",
+          result: `Page ${p}/${pagesText.length}: ${excerpt || "(blank or scanned page)"}`,
+        });
+      } else if (req.tool === "search_pdf") {
+        const q = String(req.params.query ?? "").trim().toLowerCase();
+        const hits: string[] = [];
+        pagesText.forEach((txt, idx) => {
+          if (q && txt.toLowerCase().includes(q) && hits.length < 5) {
+            hits.push(`p${idx + 1}: ${txt.slice(0, 140)}`);
+          }
+        });
+        observations.push({
+          tool: "search_pdf",
+          result: hits.length > 0 ? hits.join(" | ") : `No matches for "${q}".`,
+        });
+      }
+    }
+    return observations;
+  };
+
+  const requestPlan = async (
+    text: string,
+    options?: {
+      confirmed?: boolean;
+      observations?: Array<{ tool: string; result: string }>;
+      clarificationReply?: ClarificationReply;
+      depth?: number;
+    }
+  ): Promise<void> => {
+    const depth = options?.depth ?? 0;
+    const res = await fetch("/api/ai/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prompt: text,
+        pageCount: currentPageCount,
+        fileCount: pdfs.length,
+        confirmed: options?.confirmed ?? false,
+        observations: options?.observations,
+        clarificationReply: options?.clarificationReply,
+      }),
+    });
+
+    const data = (await res.json()) as Partial<OrchestrationResponse> & {
+      code?: string;
+      resetAt?: string;
+      error?: string;
+    };
+
+    if (!res.ok) {
+      if (data.code === "AI_DAILY_QUOTA_EXCEEDED" && data.resetAt) {
+        setQuotaResetAt(data.resetAt);
+        throw new Error(
+          `Out of free tier AI usage. Please check back at ${formatResetTimeDisplay(data.resetAt)} when daily neurons reset. Manual Tools still work unlimited in your browser.`
+        );
+      }
+      throw new Error(data.error || "Planning request failed.");
+    }
+
+    const source = data.source || "planner";
+    const status = data.status ?? (data.actions?.length ? "ready" : "no_match");
+
+    if (status === "needs_inspection" && data.inspectionRequests?.length && depth < 1) {
+      setThinkingLabel("Inspecting PDF locally...");
+      const localObs = await runLocalInspection(data.inspectionRequests);
+      await requestPlan(text, {
+        confirmed: options?.confirmed,
+        observations: localObs,
+        depth: depth + 1,
+      });
+      return;
+    }
+
+    if (status === "needs_clarification" && data.question) {
+      const spec =
+        data.clarification ?? buildClarificationSpec(data.question, text);
+      const pending: PendingClarification = {
+        id: makeId("clarify"),
+        spec,
+      };
+      setPendingClarification(pending);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId("msg"),
+          role: "assistant",
+          content: data.question!,
+          timestamp: formatTime(new Date()),
+          source,
+          clarification: pending,
+        },
+      ]);
+      return;
+    }
+
+    if (status === "validation_error" && data.errors?.length) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId("msg"),
+          role: "assistant",
+          content: `Parameter validation failed — no files were modified:\n• ${data.errors!.join("\n• ")}`,
+          timestamp: formatTime(new Date()),
+          source,
+          isError: true,
+        },
+      ]);
+      return;
+    }
+
+    const actions = data.actions ?? [];
+    if (status === "no_match" || actions.length === 0) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId("msg"),
+          role: "assistant",
+          content:
+            'I couldn\'t match that to a PDF operation. Try phrasing like "remove page 2", "merge all PDFs", "rotate 90 degrees", "compress balanced", or "watermark with 24429".',
+          timestamp: formatTime(new Date()),
+          source,
+        },
+      ]);
+      return;
+    }
+
+    if (status === "needs_confirmation") {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId("msg"),
+          role: "assistant",
+          content: "Please review and confirm before I execute this plan:",
+          timestamp: formatTime(new Date()),
+          source,
+          confirmation: {
+            id: makeId("confirm"),
+            reason:
+              data.confirmationReason ||
+              "This plan includes a destructive or security-sensitive action.",
+            prompt: text,
+            actions: actions.map((a) => ({
+              id: a.id,
+              toolSlug: a.toolSlug,
+              label: a.label,
+              options: a.options,
+            })),
+          },
+        },
+      ]);
+      return;
+    }
+
+    await executeActions(actions, source);
+  };
+
+  const handleSubmitClarification = async (
+    item: PendingClarification,
+    rawAnswer: string
+  ) => {
+    const answer = rawAnswer.trim().slice(0, MAX_PROMPT_CHARS);
+    if (!answer || busy || isQuotaPaused || pdfs.length === 0) return;
+
+    const isSecret = item.spec.inputType === "password";
+    const displayAnswer = isSecret ? "••••••••" : answer;
+
+    setPendingClarification(null);
+    setMessages((prev) => [
+      ...prev.map((m) =>
+        m.clarification?.id === item.id
+          ? {
+              ...m,
+              clarification: {
+                ...m.clarification,
+                resolved: "answered" as const,
+                answerDisplay: displayAnswer,
+              },
+            }
+          : m
+      ),
+      {
+        id: makeId("msg"),
+        role: "user",
+        content: displayAnswer,
+        timestamp: formatTime(new Date()),
+      },
+    ]);
+
+    setBusy(true);
+    setThinkingLabel("Applying your answer...");
+    try {
+      await requestPlan(item.spec.originalPrompt || answer, {
+        clarificationReply: {
+          originalPrompt: item.spec.originalPrompt,
+          toolSlug: item.spec.toolSlug,
+          missingParam: item.spec.missingParam,
+          answer,
+        },
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Could not process your answer.";
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId("msg"),
+          role: "assistant",
+          content: msg,
+          timestamp: formatTime(new Date()),
+          isError: true,
+        },
+      ]);
+    } finally {
+      setBusy(false);
+      setThinkingLabel("");
+    }
+  };
+
+  const handleCancelClarification = (item: PendingClarification) => {
+    setPendingClarification((cur) => (cur?.id === item.id ? null : cur));
+    setMessages((prev) => [
+      ...prev.map((m) =>
+        m.clarification?.id === item.id
+          ? {
+              ...m,
+              clarification: {
+                ...m.clarification,
+                resolved: "cancelled" as const,
+              },
+            }
+          : m
+      ),
+      {
+        id: makeId("msg"),
+        role: "assistant",
+        content: "Cancelled — no files were modified.",
+        timestamp: formatTime(new Date()),
+        source: "clarification-gate",
+      },
+    ]);
+  };
+
   const handleSend = async (rawPrompt?: string) => {
     const text = (rawPrompt ?? prompt).trim().slice(0, MAX_PROMPT_CHARS);
     if (!text || busy || isQuotaPaused || pdfs.length === 0) return;
+
+    // If an unresolved clarification is active and user replies via the bottom
+    // chat bar (not clicking a suggestion pill), bind it directly to the pending tool!
+    if (!rawPrompt && pendingClarification) {
+      setPrompt("");
+      setUploadError(null);
+      await handleSubmitClarification(pendingClarification, text);
+      return;
+    }
 
     setPrompt("");
     setUploadError(null);
@@ -306,182 +771,7 @@ export function AiMode() {
     setThinkingLabel("Planning steps...");
 
     try {
-      const res = await fetch("/api/ai/plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt: text,
-          pageCount: currentPageCount,
-          fileCount: pdfs.length,
-        }),
-      });
-
-      const data = (await res.json()) as {
-        actions?: PlannedToolAction[];
-        source?: string;
-        code?: string;
-        resetAt?: string;
-        error?: string;
-      };
-
-      if (!res.ok) {
-        if (data.code === "AI_DAILY_QUOTA_EXCEEDED" && data.resetAt) {
-          setQuotaResetAt(data.resetAt);
-          throw new Error(
-            `Out of free tier AI usage. Please check back at ${formatResetTimeDisplay(data.resetAt)} when daily neurons reset. Manual Tools still work unlimited in your browser.`
-          );
-        }
-        throw new Error(data.error || "Planning request failed.");
-      }
-
-      const actions = data.actions ?? [];
-      const source = data.source || "planner";
-
-      if (actions.length === 0) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: makeId("msg"),
-            role: "assistant",
-            content:
-              'I couldn\'t match that to a PDF operation. Try phrasing like "remove page 2", "merge all PDFs", "rotate 90 degrees", "compress balanced", or \'add watermark "DRAFT"\'.',
-            timestamp: formatTime(new Date()),
-            source,
-          },
-        ]);
-        return;
-      }
-
-      // Execute each planned action sequentially while updating the live Audit Trail
-      let workingInputs: InputFilePayload[] = currentOutput
-        ? [
-            {
-              name: currentOutput.fileName,
-              mimeType: currentOutput.mimeType,
-              bytes: currentOutput.bytes,
-            },
-          ]
-        : pdfs.map((p) => p.payload);
-
-      let lastOut: PdfProcessOutput | null = currentOutput;
-      let nextRevertEntries = [...revertEntries];
-      const completedLabels: string[] = [];
-
-      for (const action of actions) {
-        const useAllOriginals =
-          nextRevertEntries.length === 0 &&
-          (action.toolSlug === "merge-pdf" || action.toolSlug === "compare-pdf") &&
-          pdfs.length >= 2;
-
-        const stepInputs = useAllOriginals
-          ? pdfs.map((p) => p.payload)
-          : workingInputs;
-        const targets = stepInputs.map((f) => f.name);
-
-        setThinkingLabel(`Running ${action.label}...`);
-        setAuditLog((prev) => [
-          ...prev,
-          {
-            id: action.id,
-            timestamp: formatTime(new Date()),
-            toolSlug: action.toolSlug,
-            label: action.label,
-            targets,
-            status: "running",
-            options: action.options,
-            canRevert: false,
-          },
-        ]);
-
-        try {
-          const out = await processTool(
-            action.toolSlug,
-            stepInputs,
-            action.options
-          );
-          lastOut = out;
-          workingInputs = [
-            { name: out.fileName, mimeType: out.mimeType, bytes: out.bytes },
-          ];
-          nextRevertEntries = [
-            ...nextRevertEntries,
-            {
-              id: action.id,
-              toolSlug: action.toolSlug,
-              label: action.label,
-              options: action.options,
-              reverted: false,
-              summary: out.summary,
-              durationMs: out.durationMs ?? 0,
-            },
-          ];
-          completedLabels.push(action.label);
-
-          setAuditLog((prev) =>
-            prev.map((item) =>
-              item.id === action.id
-                ? {
-                    ...item,
-                    status: "done",
-                    summary: out.summary,
-                    durationMs: out.durationMs ?? 0,
-                    canRevert: true,
-                  }
-                : item
-            )
-          );
-        } catch (stepErr) {
-          const msg =
-            stepErr instanceof Error ? stepErr.message : "Operation failed.";
-          setAuditLog((prev) =>
-            prev.map((item) =>
-              item.id === action.id
-                ? {
-                    ...item,
-                    status: "failed",
-                    error: msg,
-                    canRevert: false,
-                  }
-                : item
-            )
-          );
-          throw new Error(`${action.label} failed: ${msg}`);
-        }
-      }
-
-      setRevertEntries(nextRevertEntries);
-
-      if (lastOut) {
-        const nextPageCount =
-          lastOut.mimeType === "application/pdf"
-            ? await countPdfPages(lastOut.bytes)
-            : 0;
-        setCurrentOutput(lastOut);
-        setCurrentPageCount(nextPageCount);
-
-        const url = trackUrl(lastOut.bytes, lastOut.mimeType);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: makeId("msg"),
-            role: "assistant",
-            content: `Done — ran ${completedLabels.join(" → ")}. ${lastOut.summary}`,
-            timestamp: formatTime(new Date()),
-            source,
-            attachments: [
-              {
-                fileName: lastOut.fileName,
-                mimeType: lastOut.mimeType,
-                sizeBytes: lastOut.bytes.length,
-                pageCount: nextPageCount > 0 ? nextPageCount : undefined,
-                summary: lastOut.summary,
-                downloadUrl: url,
-                durationMs: lastOut.durationMs,
-              },
-            ],
-          },
-        ]);
-      }
+      await requestPlan(text);
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : "Something went wrong.";
@@ -499,6 +789,65 @@ export function AiMode() {
       setBusy(false);
       setThinkingLabel("");
     }
+  };
+
+  const handleConfirmAction = async (confirmation: PendingConfirmation) => {
+    if (busy) return;
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.confirmation?.id === confirmation.id
+          ? { ...m, confirmation: { ...m.confirmation, resolved: "confirmed" } }
+          : m
+      )
+    );
+    setBusy(true);
+    setThinkingLabel("Executing confirmed actions...");
+    try {
+      const planned: PlannedToolAction[] = confirmation.actions.map((a) => ({
+        id: a.id,
+        toolSlug: a.toolSlug,
+        label: a.label,
+        reason: "Confirmed by user",
+        options: a.options,
+      }));
+      await executeActions(planned, "user-confirmed");
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Confirmed execution failed.";
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId("msg"),
+          role: "assistant",
+          content: msg,
+          timestamp: formatTime(new Date()),
+          isError: true,
+        },
+      ]);
+    } finally {
+      setBusy(false);
+      setThinkingLabel("");
+    }
+  };
+
+  const handleCancelAction = (confirmation: PendingConfirmation) => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: makeId("msg"),
+        role: "assistant",
+        content: "Cancelled — no files were modified.",
+        timestamp: formatTime(new Date()),
+        source: "safety-gate",
+      },
+    ]);
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.confirmation?.id === confirmation.id
+          ? { ...m, confirmation: { ...m.confirmation, resolved: "cancelled" } }
+          : m
+      )
+    );
   };
 
   const handleToggleRevert = async (entryId: string) => {
@@ -818,6 +1167,12 @@ export function AiMode() {
           thinkingLabel={thinkingLabel}
           suggestions={suggestions}
           onPickSuggestion={(q) => void handleSend(q)}
+          onConfirmAction={(c) => void handleConfirmAction(c)}
+          onCancelAction={handleCancelAction}
+          onSubmitClarification={(item, ans) =>
+            void handleSubmitClarification(item, ans)
+          }
+          onCancelClarification={handleCancelClarification}
         />
 
         {/* Sticky Bottom Prompt Bar */}
@@ -870,7 +1225,9 @@ export function AiMode() {
               placeholder={
                 isQuotaPaused
                   ? "AI paused until daily neurons reset..."
-                  : "Ask to merge, remove pages, rotate, compress, watermark..."
+                  : pendingClarification
+                    ? pendingClarification.spec.placeholder || "Answer the question above..."
+                    : "Ask to merge, remove pages, rotate, compress, watermark..."
               }
               aria-label="AI PDF prompt"
               className="max-h-28 min-h-[36px] flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-[var(--text-muted)]"

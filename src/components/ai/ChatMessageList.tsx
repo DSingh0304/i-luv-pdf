@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -8,6 +8,7 @@ import {
   FileText,
   Sparkles,
 } from "lucide-react";
+import type { ClarificationSpec } from "@/lib/ai/orchestrator";
 import { formatBytes } from "@/lib/file-validation";
 
 export interface ChatAttachment {
@@ -18,6 +19,28 @@ export interface ChatAttachment {
   summary: string;
   downloadUrl: string;
   durationMs?: number;
+  artifactId?: string;
+  sha256?: string;
+}
+
+export interface PendingConfirmation {
+  id: string;
+  reason: string;
+  prompt: string;
+  actions: Array<{
+    id: string;
+    toolSlug: string;
+    label: string;
+    options: Record<string, unknown>;
+  }>;
+  resolved?: "confirmed" | "cancelled";
+}
+
+export interface PendingClarification {
+  id: string;
+  spec: ClarificationSpec;
+  resolved?: "answered" | "cancelled";
+  answerDisplay?: string;
 }
 
 export interface ChatMessage {
@@ -28,6 +51,8 @@ export interface ChatMessage {
   source?: string;
   isError?: boolean;
   attachments?: ChatAttachment[];
+  confirmation?: PendingConfirmation;
+  clarification?: PendingClarification;
 }
 
 interface ChatMessageListProps {
@@ -36,6 +61,147 @@ interface ChatMessageListProps {
   thinkingLabel?: string;
   suggestions: string[];
   onPickSuggestion: (prompt: string) => void;
+  onConfirmAction?: (confirmation: PendingConfirmation) => void;
+  onCancelAction?: (confirmation: PendingConfirmation) => void;
+  onSubmitClarification?: (clarification: PendingClarification, answer: string) => void;
+  onCancelClarification?: (clarification: PendingClarification) => void;
+}
+
+function ClarificationCard({
+  item,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  item: PendingClarification;
+  busy: boolean;
+  onSubmit: (item: PendingClarification, answer: string) => void;
+  onCancel: (item: PendingClarification) => void;
+}) {
+  const [value, setValue] = useState("");
+  const { spec } = item;
+
+  if (item.resolved === "answered") {
+    return (
+      <div
+        className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[10px]"
+        style={{
+          backgroundColor: "var(--bg-elevated)",
+          borderColor: "var(--border-subtle)",
+          color: "var(--text-muted)",
+        }}
+      >
+        <CheckCircle2 className="h-3 w-3" style={{ color: "var(--status-ok)" }} />
+        <span>Answered: {item.answerDisplay ?? "submitted"}</span>
+      </div>
+    );
+  }
+
+  if (item.resolved === "cancelled") {
+    return (
+      <span
+        className="inline-block font-mono text-[10px]"
+        style={{ color: "var(--text-muted)" }}
+      >
+        Cancelled
+      </span>
+    );
+  }
+
+  return (
+    <div
+      className="space-y-2.5 rounded-xl border p-3 text-xs"
+      style={{
+        backgroundColor: "var(--bg-elevated)",
+        borderColor: "var(--border-strong)",
+      }}
+    >
+      {spec.toolSlug && (
+        <span
+          className="inline-block rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium"
+          style={{
+            backgroundColor: "var(--bg-subtle)",
+            color: "var(--text-secondary)",
+          }}
+        >
+          {spec.toolSlug}
+          {spec.missingParam ? ` · missing "${spec.missingParam}"` : ""}
+        </span>
+      )}
+
+      {spec.choices && spec.choices.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {spec.choices.map((choice) => (
+            <button
+              key={choice.value}
+              type="button"
+              disabled={busy}
+              onClick={() => onSubmit(item, choice.value)}
+              className="rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors hover:border-[var(--text-primary)] disabled:opacity-40"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              {choice.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const trimmed = value.trim();
+          if (!trimmed || busy) return;
+          onSubmit(item, trimmed);
+          setValue("");
+        }}
+        className="flex flex-col gap-2 sm:flex-row sm:items-center"
+      >
+        <input
+          type={spec.inputType === "password" ? "password" : spec.inputType === "number" ? "number" : "text"}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          disabled={busy}
+          placeholder={spec.placeholder || "Type your answer..."}
+          aria-label={spec.question}
+          className="min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-xs outline-none focus:border-[var(--text-primary)]"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-strong)",
+            color: "var(--text-primary)",
+          }}
+        />
+        <div className="flex items-center gap-1.5">
+          <button
+            type="submit"
+            disabled={!value.trim() || busy}
+            className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-40"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            {spec.submitLabel || "Submit"}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onCancel(item)}
+            className="rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-opacity hover:opacity-80 disabled:opacity-40"
+            style={{
+              borderColor: "var(--border-strong)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 export function ChatMessageList({
@@ -44,6 +210,10 @@ export function ChatMessageList({
   thinkingLabel,
   suggestions,
   onPickSuggestion,
+  onConfirmAction,
+  onCancelAction,
+  onSubmitClarification,
+  onCancelClarification,
 }: ChatMessageListProps) {
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -115,6 +285,72 @@ export function ChatMessageList({
                   </div>
                 </div>
 
+                {msg.clarification && (
+                  <ClarificationCard
+                    item={msg.clarification}
+                    busy={thinking}
+                    onSubmit={(item, ans) => onSubmitClarification?.(item, ans)}
+                    onCancel={(item) => onCancelClarification?.(item)}
+                  />
+                )}
+
+                {msg.confirmation && !msg.confirmation.resolved && (
+                  <div
+                    className="space-y-2.5 rounded-xl border p-3 text-xs"
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--status-run-border)",
+                    }}
+                  >
+                    <p style={{ color: "var(--text-primary)" }}>
+                      {msg.confirmation.reason}
+                    </p>
+                    <pre
+                      className="overflow-x-auto rounded-lg border px-2 py-1.5 font-mono text-[10px]"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      {JSON.stringify(
+                        msg.confirmation.actions.map((a) => ({
+                          tool: a.toolSlug,
+                          options: a.options,
+                        })),
+                        null,
+                        2
+                      )}
+                    </pre>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={thinking}
+                        onClick={() => onConfirmAction?.(msg.confirmation!)}
+                        className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-40"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        Confirm & Execute
+                      </button>
+                      <button
+                        type="button"
+                        disabled={thinking}
+                        onClick={() => onCancelAction?.(msg.confirmation!)}
+                        className="rounded-lg border px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-80 disabled:opacity-40"
+                        style={{
+                          borderColor: "var(--border-strong)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {msg.attachments && msg.attachments.length > 0 && (
                   <div className="space-y-2 pt-1">
                     {msg.attachments.map((att, i) => (
@@ -151,8 +387,10 @@ export function ChatMessageList({
                               className="truncate font-mono text-[10px]"
                               style={{ color: "var(--text-muted)" }}
                             >
+                              {att.artifactId ? `${att.artifactId} · ` : ""}
                               {formatBytes(att.sizeBytes)}
                               {att.pageCount ? ` · ${att.pageCount}p` : ""}
+                              {att.sha256 ? ` · sha256:${att.sha256.slice(0, 10)}` : ""}
                               {att.durationMs !== undefined
                                 ? ` · ${att.durationMs}ms`
                                 : ""}

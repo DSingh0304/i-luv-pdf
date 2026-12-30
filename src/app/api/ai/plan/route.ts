@@ -15,44 +15,46 @@ import {
   reconcileDailyNeurons,
   reserveDailyNeurons,
 } from "@/lib/ai/guards";
-import { planActionsLocally, type PlannedToolAction } from "@/lib/ai/planner";
-import { TOOL_CATALOG } from "@/lib/tools/registry";
+import {
+  buildClarificationSpec,
+  buildConfirmationGate,
+  canonicalizeRawCalls,
+  executeSearchTools,
+  extractJsonActions,
+  extractModelText,
+  reflexionValidateActions,
+  resolveClarificationReply,
+  type OrchestrationResponse,
+} from "@/lib/ai/orchestrator";
+import { planActionsLocallyDetailed } from "@/lib/ai/planner";
+import { buildReactSystemPrompt, TOOL_RETRIEVER } from "@/lib/ai/retriever";
+import { orderActionsByDependencies } from "@/lib/ai/tool-specs";
 
 const DEFAULT_WORKERS_AI_MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
-const VALID_SLUGS = new Set(TOOL_CATALOG.map((t) => t.slug));
-const TOOL_LIST_PROMPT = TOOL_CATALOG.map((t) => `${t.slug}: ${t.description}`).join("\n");
-const SYSTEM_PROMPT =
-  `You are a PDF tool planner. Return ONLY a valid JSON array (no markdown, no explanation) of objects matching [{"toolSlug":"...","label":"...","reason":"...","options":{}}]. Use only these toolSlug values:\n${TOOL_LIST_PROMPT}`;
+const MAX_REACT_TURNS = 3;
+
+const ObservationSchema = z.object({
+  tool: z.string().min(1).max(40),
+  result: z.string().max(1600),
+});
+
+const ClarificationReplySchema = z.object({
+  originalPrompt: z.string().max(AI_LIMITS.maxPromptChars),
+  toolSlug: z.string().min(1).max(64).optional(),
+  missingParam: z.string().min(1).max(64).optional(),
+  answer: z.string().trim().min(1).max(AI_LIMITS.maxPromptChars),
+});
 
 const PlanRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(AI_LIMITS.maxPromptChars),
   pageCount: z.number().int().min(0).max(AI_LIMITS.maxPageCount).default(0),
   fileCount: z.number().int().min(0).max(AI_LIMITS.maxFileCount).default(1),
+  confirmed: z.boolean().optional().default(false),
+  hasImages: z.boolean().optional().default(false),
+  officeExts: z.array(z.string().max(12)).max(10).optional(),
+  observations: z.array(ObservationSchema).max(6).optional(),
+  clarificationReply: ClarificationReplySchema.optional(),
 });
-
-const RawActionArraySchema = z.array(
-  z.object({
-    toolSlug: z.string().min(1),
-    label: z.string().max(120).optional(),
-    reason: z.string().max(240).optional(),
-    options: z.record(z.string(), z.unknown()).optional(),
-  })
-);
-
-const ModelTextResponseSchema = z.union([
-  z.object({
-    choices: z
-      .array(
-        z.object({
-          message: z.object({ content: z.string().nullable().optional() }).optional(),
-        })
-      )
-      .min(1),
-  }),
-  z.object({
-    response: z.string(),
-  }),
-]);
 
 interface WorkersAiBinding {
   run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
@@ -67,34 +69,6 @@ function isWorkersAiBinding(value: unknown): value is WorkersAiBinding {
   );
 }
 
-function extractModelText(payload: unknown): string {
-  const parsed = ModelTextResponseSchema.safeParse(payload);
-  if (!parsed.success) return "";
-  if ("response" in parsed.data) return parsed.data.response;
-  return parsed.data.choices[0]?.message?.content ?? "";
-}
-
-function parsePlannedActions(rawText: string, idPrefix: string): PlannedToolAction[] {
-  const match = rawText.match(/\[[\s\S]*\]/);
-  if (!match) return [];
-  try {
-    const parsed = RawActionArraySchema.safeParse(JSON.parse(match[0]));
-    if (!parsed.success) return [];
-    return parsed.data
-      .filter((item) => VALID_SLUGS.has(item.toolSlug))
-      .slice(0, AI_LIMITS.maxActions)
-      .map((item, idx) => ({
-        id: `${idPrefix}_${crypto.randomUUID().slice(0, 8)}_${idx}`,
-        toolSlug: item.toolSlug,
-        label: item.label || item.toolSlug,
-        reason: item.reason || "Planned by AI",
-        options: item.options || {},
-      }));
-  } catch {
-    return [];
-  }
-}
-
 async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
@@ -107,6 +81,51 @@ async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promis
   }
 }
 
+type LlmCallResult =
+  | { ok: true; text: string; neurons: number | null }
+  | { ok: false; quotaResponse?: NextResponse };
+
+function finalizePlan(
+  actions: OrchestrationResponse["actions"],
+  source: string,
+  retrievedTools: string[],
+  dagReordered: boolean,
+  confirmed: boolean,
+  model?: string
+): OrchestrationResponse {
+  if (actions.length === 0) {
+    return {
+      status: "no_match",
+      source,
+      model,
+      actions: [],
+      retrievedTools,
+    };
+  }
+
+  const gate = buildConfirmationGate(actions, confirmed);
+  if (gate.required) {
+    return {
+      status: "needs_confirmation",
+      source,
+      model,
+      actions,
+      confirmationReason: gate.reason,
+      retrievedTools,
+      dagReordered,
+    };
+  }
+
+  return {
+    status: "ready",
+    source,
+    model,
+    actions,
+    retrievedTools,
+    dagReordered,
+  };
+}
+
 export async function POST(req: Request) {
   // 1. Enforce strict raw body byte cap before JSON parsing
   const bodyResult = await readJsonBodyWithLimit(req, AI_LIMITS.maxBodyBytes);
@@ -114,7 +133,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
   }
 
-  // 2. Validate prompt length and numeric bounds
+  // 2. Validate request schema
   const parsed = PlanRequestSchema.safeParse(bodyResult.data);
   if (!parsed.success) {
     return NextResponse.json(
@@ -125,168 +144,464 @@ export async function POST(req: Request) {
     );
   }
 
-  const { prompt, pageCount, fileCount } = parsed.data;
-  const userMessage = `PDF pages: ${pageCount}, uploaded files: ${fileCount}. Request: ${prompt}`;
-  const messages = [
-    { role: "system", content: SYSTEM_PROMPT },
-    { role: "user", content: userMessage },
+  const {
+    prompt: rawPrompt,
+    pageCount,
+    fileCount,
+    confirmed,
+    hasImages,
+    officeExts,
+    observations,
+    clarificationReply,
+  } = parsed.data;
+
+  // 2b. Handle deterministic multi-turn clarification reply (zero drift, zero LLM neurons!)
+  let prompt = rawPrompt;
+  if (clarificationReply) {
+    const bound = resolveClarificationReply(clarificationReply, pageCount);
+    if (bound.kind === "error") {
+      const response: OrchestrationResponse = {
+        status: "validation_error",
+        source: "clarification-binding",
+        actions: [],
+        errors: [bound.error],
+        retrievedTools: clarificationReply.toolSlug ? [clarificationReply.toolSlug] : [],
+      };
+      return NextResponse.json(response);
+    }
+    if (bound.kind === "action") {
+      const validation = reflexionValidateActions(
+        [bound.action],
+        { pageCount, fileCount },
+        "clarified"
+      );
+      if (!validation.ok) {
+        const response: OrchestrationResponse = {
+          status: "validation_error",
+          source: "clarification-binding",
+          actions: [],
+          errors: validation.errors,
+          retrievedTools: [bound.action.toolSlug],
+        };
+        return NextResponse.json(response);
+      }
+      return NextResponse.json(
+        finalizePlan(
+          validation.validatedActions,
+          "clarification-binding",
+          [bound.action.toolSlug],
+          validation.dagReordered,
+          confirmed
+        )
+      );
+    }
+    // Generic fallback: re-plan with combined context prompt
+    prompt = bound.prompt;
+  }
+
+  // 3. Hybrid BM25 + Clause-Splitting ToolRAG (ported from src-working)
+  const retrievedSpecs = TOOL_RETRIEVER.retrieve(prompt, {
+    topK: 6,
+    fileCount,
+    hasImages,
+    officeExts,
+  });
+  const retrievedNames = retrievedSpecs.map((t) => t.name);
+  const systemPrompt = buildReactSystemPrompt(retrievedSpecs, pageCount > 0);
+
+  const userParts = [
+    `PDF pages: ${pageCount}, uploaded files: ${fileCount}.`,
+    `Request: ${prompt}`,
+  ];
+  if (observations && observations.length > 0) {
+    userParts.push(
+      "Observations from client PDF inspection:",
+      ...observations.map((o) => `- ${o.tool}: ${o.result}`)
+    );
+  }
+
+  const messages: Array<{ role: string; content: string }> = [
+    { role: "system", content: systemPrompt },
+    { role: "user", content: userParts.join("\n") },
   ];
 
-  // 3. Optional external OpenAI-compatible LLM override (only if configured)
+  // Configure optional external OpenAI-compatible LLM override
   const baseUrl = process.env.LLM_BASE_URL;
   const apiKey = process.env.LLM_API_KEY;
   const externalModel = process.env.LLM_MODEL || "qwen3.5-2b";
 
-  if (baseUrl && apiKey) {
-    try {
-      const res = await fetch(baseUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: externalModel,
-          temperature: 0.1,
-          max_tokens: AI_LIMITS.maxOutputTokens,
-          messages,
-        }),
-        signal: AbortSignal.timeout(AI_LIMITS.timeoutMs),
-      });
-
-      if (res.ok) {
-        const data: unknown = await res.json();
-        const llmActions = parsePlannedActions(extractModelText(data), "llm");
-        if (llmActions.length > 0) {
-          return NextResponse.json({
-            source: "llm",
-            actions: llmActions,
-          });
-        }
-      }
-    } catch {
-      // Fall through to guarded Cloudflare Workers AI
-    }
-  }
-
-  // 4. Guarded Cloudflare Workers AI (atomic D1 rate limit + 8,000 neurons/day hard cap)
+  // Helper to run one guarded LLM turn (external or Cloudflare Workers AI)
+  let cfModelName: string | undefined;
+  let activeSource: string | null = null;
   let quotaBlockResponse: NextResponse | null = null;
-  try {
-    const ctx = await getCloudflareContext({ async: true });
-    const envObj: object = ctx.env;
 
-    // Fail closed: never invoke Workers AI without the D1 quota/rate-limit guard
-    if (
-      "AI" in envObj &&
-      isWorkersAiBinding(envObj.AI) &&
-      "DB" in envObj &&
-      isD1Database(envObj.DB)
-    ) {
-      const ai = envObj.AI;
-      const db = envObj.DB;
-      const model =
-        "WORKERS_AI_MODEL" in envObj &&
-        typeof envObj.WORKERS_AI_MODEL === "string" &&
-        envObj.WORKERS_AI_MODEL.length > 0
-          ? envObj.WORKERS_AI_MODEL
-          : DEFAULT_WORKERS_AI_MODEL;
-
-      const nowMs = Date.now();
-      const ipHash = await hashIpKey(getClientIp(req));
-
-      // Per-IP burst & daily rate limits
-      const rateCheck = await checkAndConsumeIpRateLimit(db, ipHash, nowMs);
-      if (!rateCheck.ok) {
-        quotaBlockResponse = NextResponse.json(
-          {
-            error: rateCheck.message,
-            code: "AI_RATE_LIMITED",
-            retryAfterSeconds: rateCheck.retryAfterSeconds,
+  const invokeLlm = async (
+    turnMessages: Array<{ role: string; content: string }>
+  ): Promise<LlmCallResult> => {
+    // 3a. Optional external OpenAI-compatible LLM
+    if (baseUrl && apiKey && (activeSource === null || activeSource === "llm")) {
+      try {
+        const res = await fetch(baseUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
           },
-          {
-            status: 429,
-            headers: { "Retry-After": String(rateCheck.retryAfterSeconds) },
+          body: JSON.stringify({
+            model: externalModel,
+            temperature: 0.0,
+            max_tokens: AI_LIMITS.maxOutputTokens,
+            messages: turnMessages,
+          }),
+          signal: AbortSignal.timeout(AI_LIMITS.timeoutMs),
+        });
+        if (res.ok) {
+          const data: unknown = await res.json();
+          const text = extractModelText(data);
+          if (text) {
+            activeSource = "llm";
+            return { ok: true, text, neurons: null };
           }
-        );
-      } else {
-        // Atomic global 8,000-neuron daily reservation before calling Workers AI
+        }
+      } catch {
+        // Fall through to guarded Cloudflare Workers AI
+      }
+    }
+
+    // 3b. Guarded Cloudflare Workers AI (atomic D1 rate limit + 8,000 neurons/day hard cap)
+    try {
+      const ctx = await getCloudflareContext({ async: true });
+      const envObj: object = ctx.env;
+
+      if (
+        "AI" in envObj &&
+        isWorkersAiBinding(envObj.AI) &&
+        "DB" in envObj &&
+        isD1Database(envObj.DB)
+      ) {
+        const ai = envObj.AI;
+        const db = envObj.DB;
+        const model =
+          "WORKERS_AI_MODEL" in envObj &&
+          typeof envObj.WORKERS_AI_MODEL === "string" &&
+          envObj.WORKERS_AI_MODEL.length > 0
+            ? envObj.WORKERS_AI_MODEL
+            : DEFAULT_WORKERS_AI_MODEL;
+        cfModelName = model;
+
+        const nowMs = Date.now();
+        const ipHash = await hashIpKey(getClientIp(req));
+
+        const rateCheck = await checkAndConsumeIpRateLimit(db, ipHash, nowMs);
+        if (!rateCheck.ok) {
+          return {
+            ok: false,
+            quotaResponse: NextResponse.json(
+              {
+                error: rateCheck.message,
+                code: "AI_RATE_LIMITED",
+                retryAfterSeconds: rateCheck.retryAfterSeconds,
+              },
+              {
+                status: 429,
+                headers: { "Retry-After": String(rateCheck.retryAfterSeconds) },
+              }
+            ),
+          };
+        }
+
+        const totalPromptChars = turnMessages.reduce((s, m) => s + m.content.length, 0);
         const reserveAmount = estimateReservedNeurons(
           model,
-          SYSTEM_PROMPT.length,
-          userMessage.length,
+          0,
+          totalPromptChars,
           AI_LIMITS.maxOutputTokens
         );
         const budget = await reserveDailyNeurons(db, reserveAmount, nowMs);
         if (!budget.ok) {
-          quotaBlockResponse = NextResponse.json(
-            {
-              error: formatQuotaExceededMessage(budget.resetAt),
-              code: "AI_DAILY_QUOTA_EXCEEDED",
-              resetAt: budget.resetAt,
-              usedNeurons: budget.usedNeurons,
-              limitNeurons: budget.limitNeurons,
-              retryAfterSeconds: budget.retryAfterSeconds,
-            },
-            {
-              status: 429,
-              headers: { "Retry-After": String(budget.retryAfterSeconds) },
-            }
-          );
+          return {
+            ok: false,
+            quotaResponse: NextResponse.json(
+              {
+                error: formatQuotaExceededMessage(budget.resetAt),
+                code: "AI_DAILY_QUOTA_EXCEEDED",
+                resetAt: budget.resetAt,
+                usedNeurons: budget.usedNeurons,
+                limitNeurons: budget.limitNeurons,
+                retryAfterSeconds: budget.retryAfterSeconds,
+              },
+              {
+                status: 429,
+                headers: { "Retry-After": String(budget.retryAfterSeconds) },
+              }
+            ),
+          };
+        }
+
+        const result = await runWithTimeout(
+          ai.run(model, {
+            messages: turnMessages,
+            temperature: 0.0,
+            max_tokens: AI_LIMITS.maxOutputTokens,
+          }),
+          AI_LIMITS.timeoutMs
+        );
+
+        const reportedNeurons = extractReportedNeurons(result);
+        const reconcileTask = reconcileDailyNeurons(
+          db,
+          budget.dayUtc,
+          budget.reservedNeurons,
+          reportedNeurons,
+          Date.now()
+        ).catch(() => {});
+
+        const cleanupTask =
+          Math.random() < 0.02
+            ? cleanupExpiredRateLimits(db, Date.now()).catch(() => {})
+            : Promise.resolve();
+
+        if (ctx.ctx?.waitUntil) {
+          ctx.ctx.waitUntil(Promise.all([reconcileTask, cleanupTask]));
         } else {
-          // Run Workers AI with a hard timeout and reconcile exact neuron usage
-          const result = await runWithTimeout(
-            ai.run(model, {
-              messages,
-              temperature: 0.1,
-              max_tokens: AI_LIMITS.maxOutputTokens,
-            }),
-            AI_LIMITS.timeoutMs
-          );
+          await reconcileTask;
+        }
 
-          const reportedNeurons = extractReportedNeurons(result);
-          const reconcileTask = reconcileDailyNeurons(
-            db,
-            budget.dayUtc,
-            budget.reservedNeurons,
-            reportedNeurons,
-            Date.now()
-          ).catch(() => {});
-
-          // Opportunistic expired bucket cleanup (~2% of requests)
-          const cleanupTask =
-            Math.random() < 0.02
-              ? cleanupExpiredRateLimits(db, Date.now()).catch(() => {})
-              : Promise.resolve();
-
-          if (ctx.ctx?.waitUntil) {
-            ctx.ctx.waitUntil(Promise.all([reconcileTask, cleanupTask]));
-          } else {
-            await reconcileTask;
-          }
-
-          const workersAiActions = parsePlannedActions(extractModelText(result), "cfai");
-          if (workersAiActions.length > 0) {
-            return NextResponse.json({
-              source: "workers-ai",
-              model,
-              actions: workersAiActions,
-            });
-          }
+        const text = extractModelText(result);
+        if (text) {
+          activeSource = "workers-ai";
+          return { ok: true, text, neurons: reportedNeurons };
         }
       }
+    } catch {
+      // D1/AI hiccup falls through safely to local planner (0 neurons spent)
     }
-  } catch {
-    // D1/AI hiccup falls through safely to local planner (0 neurons spent)
+
+    return { ok: false };
+  };
+
+  // 4. ReAct + Reflexion Loop (ported from src-working/app/llm_agent.py)
+  let lastValidationErrors: string[] = [];
+
+  for (let turn = 1; turn <= MAX_REACT_TURNS; turn++) {
+    const llmRes = await invokeLlm(messages);
+    if (!llmRes.ok) {
+      if (llmRes.quotaResponse) quotaBlockResponse = llmRes.quotaResponse;
+      break;
+    }
+
+    const rawCalls = extractJsonActions(llmRes.text);
+    const canon = canonicalizeRawCalls(rawCalls);
+
+    if (canon.clarification) {
+      const response: OrchestrationResponse = {
+        status: "needs_clarification",
+        source: activeSource ?? "llm",
+        model: cfModelName,
+        actions: [],
+        question: canon.clarification,
+        clarification: buildClarificationSpec(canon.clarification, prompt),
+        retrievedTools: retrievedNames,
+      };
+      return NextResponse.json(response);
+    }
+
+    // Handle ReAct inspection tools
+    if (canon.inspectCalls.length > 0) {
+      const serverObs: string[] = [];
+      const clientReqs = canon.inspectCalls.filter(
+        (c) => c.tool === "search_pdf" || c.tool === "read_page"
+      );
+
+      for (const call of canon.inspectCalls) {
+        if (call.tool === "search_tools") {
+          const found = executeSearchTools(String(call.params.query ?? ""), {
+            fileCount,
+            hasImages,
+            officeExts,
+          });
+          for (const n of found.names) {
+            if (!retrievedNames.includes(n)) retrievedNames.push(n);
+          }
+          serverObs.push(found.observation);
+        }
+      }
+
+      // PDF bytes stay private on client — ask client to execute search_pdf / read_page locally
+      if (clientReqs.length > 0 && (!observations || observations.length === 0)) {
+        const response: OrchestrationResponse = {
+          status: "needs_inspection",
+          source: activeSource ?? "llm",
+          model: cfModelName,
+          actions: [],
+          retrievedTools: retrievedNames,
+          inspectionRequests: clientReqs,
+        };
+        return NextResponse.json(response);
+      }
+
+      if (serverObs.length > 0 && turn < MAX_REACT_TURNS) {
+        messages.push({ role: "assistant", content: llmRes.text });
+        messages.push({
+          role: "user",
+          content: `Observation:\n${serverObs.join("\n")}\nOutput JSON array of final action tools:`,
+        });
+        continue;
+      }
+    }
+
+    // Reflexion strict schema + structural validation on action calls
+    if (canon.actionCalls.length > 0) {
+      const prefix = activeSource === "workers-ai" ? "cfai" : "llm";
+      const validation = reflexionValidateActions(
+        canon.actionCalls.slice(0, AI_LIMITS.maxActions),
+        { pageCount, fileCount },
+        prefix
+      );
+
+      if (validation.clarification) {
+        const response: OrchestrationResponse = {
+          status: "needs_clarification",
+          source: activeSource ?? "llm",
+          model: cfModelName,
+          actions: [],
+          question: validation.clarification,
+          clarification: buildClarificationSpec(
+            validation.clarification,
+            prompt,
+            validation.clarificationTool,
+            validation.clarificationParam
+          ),
+          retrievedTools: retrievedNames,
+        };
+        return NextResponse.json(response);
+      }
+
+      if (!validation.ok) {
+        lastValidationErrors = validation.errors;
+        if (turn < MAX_REACT_TURNS) {
+          messages.push({ role: "assistant", content: llmRes.text });
+          messages.push({
+            role: "user",
+            content: `Schema validation error(s):\n- ${validation.errors.join("\n- ")}\nFix the option keys/values verbatim and output ONLY the corrected JSON array:`,
+          });
+          continue;
+        }
+        // Final turn failed validation -> surface exact schema error (never silently substitute defaults!)
+        const response: OrchestrationResponse = {
+          status: "validation_error",
+          source: activeSource ?? "llm",
+          model: cfModelName,
+          actions: [],
+          errors: validation.errors,
+          retrievedTools: retrievedNames,
+        };
+        return NextResponse.json(response);
+      }
+
+      const finalResponse = finalizePlan(
+        validation.validatedActions,
+        activeSource ?? "llm",
+        retrievedNames,
+        validation.dagReordered,
+        confirmed,
+        cfModelName
+      );
+      return NextResponse.json(finalResponse);
+    }
+
+    // Empty or unparseable output -> retry once with Reflexion feedback
+    if (turn < MAX_REACT_TURNS) {
+      messages.push({ role: "assistant", content: llmRes.text || "[]" });
+      messages.push({
+        role: "user",
+        content: "Output ONLY a valid JSON array of tool calls from the schema above.",
+      });
+    }
   }
 
   if (quotaBlockResponse) {
     return quotaBlockResponse;
   }
 
-  // 5. Deterministic zero-cost fallback
-  const localActions = planActionsLocally({ prompt, pageCount, fileCount });
-  return NextResponse.json({
-    source: "local-planner",
-    actions: localActions,
-  });
+  if (lastValidationErrors.length > 0) {
+    const response: OrchestrationResponse = {
+      status: "validation_error",
+      source: activeSource ?? "llm",
+      model: cfModelName,
+      actions: [],
+      errors: lastValidationErrors,
+      retrievedTools: retrievedNames,
+    };
+    return NextResponse.json(response);
+  }
+
+  // 5. Deterministic zero-cost fallback with strict parameter fidelity & clarification checks
+  const local = planActionsLocallyDetailed({ prompt, pageCount, fileCount });
+  if (local.clarification) {
+    const response: OrchestrationResponse = {
+      status: "needs_clarification",
+      source: "local-planner",
+      actions: [],
+      question: local.clarification,
+      clarification: buildClarificationSpec(
+        local.clarification,
+        prompt,
+        local.clarificationTool,
+        local.clarificationParam
+      ),
+      retrievedTools: retrievedNames,
+    };
+    return NextResponse.json(response);
+  }
+
+  const { ordered, reordered } = orderActionsByDependencies(local.actions);
+  const validated = reflexionValidateActions(
+    ordered.map((a) => ({
+      toolSlug: a.toolSlug,
+      label: a.label,
+      reason: a.reason,
+      options: a.options,
+    })),
+    { pageCount, fileCount },
+    "local"
+  );
+
+  if (validated.clarification) {
+    const response: OrchestrationResponse = {
+      status: "needs_clarification",
+      source: "local-planner",
+      actions: [],
+      question: validated.clarification,
+      clarification: buildClarificationSpec(
+        validated.clarification,
+        prompt,
+        validated.clarificationTool,
+        validated.clarificationParam
+      ),
+      retrievedTools: retrievedNames,
+    };
+    return NextResponse.json(response);
+  }
+
+  if (!validated.ok) {
+    const response: OrchestrationResponse = {
+      status: "validation_error",
+      source: "local-planner",
+      actions: [],
+      errors: validated.errors,
+      retrievedTools: retrievedNames,
+    };
+    return NextResponse.json(response);
+  }
+
+  return NextResponse.json(
+    finalizePlan(
+      validated.validatedActions,
+      "local-planner",
+      retrievedNames,
+      reordered || validated.dagReordered,
+      confirmed
+    )
+  );
 }

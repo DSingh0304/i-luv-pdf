@@ -13,6 +13,13 @@ export interface CachedPdfResult {
   sizeBytes: number;
   createdAt: number;
   lastAccessedAt: number;
+  summary?: string;
+  appliedParams?: Record<string, unknown>;
+  normalizations?: string[];
+  sha256?: string;
+  inputSha256?: string;
+  pagesBefore?: number;
+  pagesAfter?: number;
 }
 
 const memoryFallback = new Map<string, CachedPdfResult>();

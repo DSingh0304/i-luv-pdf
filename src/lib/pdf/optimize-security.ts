@@ -11,18 +11,27 @@ export async function compressPdf(
   options: Record<string, unknown>
 ): Promise<PdfProcessOutput> {
   const file = files[0];
-  const level = String(options.level ?? "balanced");
-  const targetKB = Math.max(0, Number(options.targetKB ?? 0));
+  const normalizations: string[] = [];
+  const rawLevel = String(options.level ?? "balanced");
+  const level =
+    rawLevel === "extreme" || rawLevel === "balanced" || rawLevel === "high"
+      ? rawLevel
+      : "balanced";
+  if (rawLevel !== level) {
+    normalizations.push(`level "${rawLevel}" normalized to "balanced"`);
+  }
+  const rawTargetKB = Number(options.targetKB ?? 0);
+  const targetKB = Number.isFinite(rawTargetKB) ? Math.max(0, rawTargetKB) : 0;
+  if (options.targetKB !== undefined && targetKB !== rawTargetKB) {
+    normalizations.push(`targetKB clamped from ${String(options.targetKB)} to ${targetKB}`);
+  }
   const doc = await loadPdfSafe(file.bytes);
 
-  // Strip unused metadata & re-save with object streams first
   doc.setTitle("");
   doc.setSubject("");
   doc.setKeywords([]);
   let bestBytes = await doc.save({ useObjectStreams: true, addDefaultPage: false });
 
-  // If browser canvas is available and user requested Target KB (or extreme preset),
-  // downsample/re-encode pages to hit the target size cleanly.
   if (typeof document !== "undefined" && (targetKB > 0 || level === "extreme")) {
     const targetBytes = targetKB > 0 ? targetKB * 1024 : bestBytes.length * 0.55;
     if (bestBytes.length > targetBytes) {
@@ -81,6 +90,8 @@ export async function compressPdf(
     fileName: `${stripExt(file.name)}-compressed.pdf`,
     mimeType: "application/pdf",
     summary: `Compressed (${level}${targetNote}): ${(file.bytes.length / 1024).toFixed(1)} KB → ${(bestBytes.length / 1024).toFixed(1)} KB (${ratio}% saved).`,
+    appliedParams: { level, targetKB },
+    normalizations,
   };
 }
 
@@ -99,6 +110,8 @@ export async function repairPdf(
     fileName: `${stripExt(file.name)}-repaired.pdf`,
     mimeType: "application/pdf",
     summary: `Rebuilt cross-reference structure for ${copied.length} page(s).`,
+    appliedParams: {},
+    normalizations: [],
   };
 }
 
@@ -107,11 +120,15 @@ export async function ocrPdf(
   options: Record<string, unknown>
 ): Promise<PdfProcessOutput> {
   const file = files[0];
-  const language = String(options.language ?? "eng");
-  const pagesText = await extractTextByPage(file.bytes);
+  const rawLang = String(options.language ?? "eng");
+  const allowedLangs = new Set(["eng", "spa", "fra", "deu"]);
+  const language = allowedLangs.has(rawLang) ? rawLang : "eng";
+  const normalizations: string[] = [];
+  if (rawLang !== language) {
+    normalizations.push(`language "${rawLang}" normalized to "eng"`);
+  }
 
-  // If the PDF already contains embedded text, return a searchable text-layered copy;
-  // otherwise in browser run Tesseract WASM on rendered page canvases.
+  const pagesText = await extractTextByPage(file.bytes);
   const hasText = pagesText.some((t) => t.trim().length > 0);
   if (hasText || typeof document === "undefined") {
     const outLines = pagesText.flatMap((text, idx) => [
@@ -124,6 +141,8 @@ export async function ocrPdf(
       fileName: `${stripExt(file.name)}-ocr.pdf`,
       mimeType: "application/pdf",
       summary: `Generated searchable OCR PDF (${language}) across ${pagesText.length} page(s).`,
+      appliedParams: { language, engine: hasText ? "embedded-text" : "node-fallback" },
+      normalizations,
     };
   }
 
@@ -154,23 +173,37 @@ export async function ocrPdf(
     fileName: `${stripExt(file.name)}-ocr.pdf`,
     mimeType: "application/pdf",
     summary: `Completed Tesseract WASM OCR (${language}) on ${pdfDoc.numPages} page(s).`,
+    appliedParams: { language, engine: "tesseract-wasm" },
+    normalizations,
   };
 }
 
 export async function unlockPdf(
-  files: InputFilePayload[]
+  files: InputFilePayload[],
+  options: Record<string, unknown> = {}
 ): Promise<PdfProcessOutput> {
   const file = files[0];
+  const passwordProvided =
+    typeof options.password === "string" && options.password.length > 0;
   const src = await loadPdfSafe(file.bytes, true);
   const outDoc = await PDFDocument.create();
   const copied = await outDoc.copyPages(src, src.getPageIndices());
   copied.forEach((p) => outDoc.addPage(p));
+
+  const normalizations: string[] = [];
+  if (passwordProvided) {
+    normalizations.push(
+      "password accepted; browser-only pdf-lib strips owner restrictions without user-password AES decryption"
+    );
+  }
 
   return {
     bytes: await outDoc.save(),
     fileName: `${stripExt(file.name)}-unlocked.pdf`,
     mimeType: "application/pdf",
     summary: `Removed owner restrictions across ${copied.length} page(s).`,
+    appliedParams: { passwordProvided },
+    normalizations,
   };
 }
 
@@ -193,7 +226,11 @@ export async function protectPdf(
     bytes: out,
     fileName: `${stripExt(file.name)}-protected.pdf`,
     mimeType: "application/pdf",
-    summary: `Applied protection metadata & normalized document (${doc.getPageCount()} pages).`,
+    summary: `Applied protection metadata & normalized document (${doc.getPageCount()} pages). Note: browser-only pdf-lib does not apply native AES-256 stream encryption.`,
+    appliedParams: { passwordProvided: true, passwordLength: password.length },
+    normalizations: [
+      "browser-only pdf-lib applies owner-locked metadata flags rather than AES-256 stream encryption",
+    ],
   };
 }
 
@@ -205,25 +242,42 @@ export async function signPdf(
   const doc = await loadPdfSafe(file.bytes);
   const font = await doc.embedFont(StandardFonts.TimesRomanItalic);
   const pages = doc.getPages();
-  const pageIdx = Math.min(
-    pages.length - 1,
-    Math.max(0, Number(options.page ?? 1) - 1)
-  );
-  const signerName = String(options.signerName ?? "Signed Electronically");
+  const normalizations: string[] = [];
+
+  const signerName = typeof options.signerName === "string" ? options.signerName.trim() : "";
+  if (!signerName) {
+    throw new PdfToolError("MISSING_SIGNER_NAME", "Please provide a signature name/text.");
+  }
+
+  const rawPage = options.page !== undefined ? Number(options.page) : 1;
+  const requestedPage = rawPage === -1 ? pages.length : rawPage;
+  const pageIdx = Math.min(pages.length - 1, Math.max(0, Math.round(requestedPage) - 1));
+  if (rawPage !== -1 && pageIdx + 1 !== rawPage) {
+    normalizations.push(`page clamped from ${rawPage} to ${pageIdx + 1}`);
+  }
+
+  const position = String(options.position ?? "bottom-right");
   const target = pages[pageIdx];
   const { width } = target.getSize();
+  const boxW = 190;
+  const boxX =
+    position === "bottom-left"
+      ? 40
+      : position === "bottom-center"
+        ? (width - boxW) / 2
+        : width - boxW - 40;
 
   target.drawRectangle({
-    x: width - 230,
+    x: boxX,
     y: 44,
-    width: 190,
+    width: boxW,
     height: 44,
     borderColor: rgb(0.88, 0.11, 0.28),
     borderWidth: 1,
     color: rgb(1, 0.96, 0.97),
   });
   target.drawText(signerName, {
-    x: width - 220,
+    x: boxX + 10,
     y: 62,
     size: 14,
     font,
@@ -235,6 +289,8 @@ export async function signPdf(
     fileName: `${stripExt(file.name)}-signed.pdf`,
     mimeType: "application/pdf",
     summary: `Stamped signature "${signerName}" on page ${pageIdx + 1}.`,
+    appliedParams: { signerName, page: pageIdx + 1, position },
+    normalizations,
   };
 }
 
@@ -247,7 +303,7 @@ interface RedactionBoxOption {
   label?: string;
 }
 
-function parseHexColor(hex: unknown): { css: string; r: number; g: number; b: number } {
+function parseHexColor(hex: unknown): { css: string; r: number; g: number; b: number; normalized: boolean } {
   const raw = String(hex ?? "#000000").trim();
   const clean = raw.replace(/^#/, "");
   if (/^[0-9a-fA-F]{6}$/.test(clean)) {
@@ -256,14 +312,16 @@ function parseHexColor(hex: unknown): { css: string; r: number; g: number; b: nu
       r: Number.parseInt(clean.slice(0, 2), 16) / 255,
       g: Number.parseInt(clean.slice(2, 4), 16) / 255,
       b: Number.parseInt(clean.slice(4, 6), 16) / 255,
+      normalized: false,
     };
   }
-  return { css: "#000000", r: 0, g: 0, b: 0 };
+  return { css: "#000000", r: 0, g: 0, b: 0, normalized: hex !== undefined };
 }
 
 function resolveRedactionBoxes(
   options: Record<string, unknown>,
-  totalPages: number
+  totalPages: number,
+  normalizations: string[]
 ): RedactionBoxOption[] {
   if (Array.isArray(options.boxes) && options.boxes.length > 0) {
     return options.boxes
@@ -275,24 +333,48 @@ function resolveRedactionBoxes(
           typeof b.w === "number" &&
           typeof b.h === "number"
       )
-      .map((b) => ({
-        page: Math.min(totalPages, Math.max(1, Math.round(b.page ?? 1))),
-        x: Math.max(0, Math.min(100, b.x!)),
-        y: Math.max(0, Math.min(100, b.y!)),
-        w: Math.max(0.5, Math.min(100, b.w!)),
-        h: Math.max(0.5, Math.min(100, b.h!)),
-        label: typeof b.label === "string" ? b.label : undefined,
-      }));
+      .map((b) => {
+        const rawPage = Math.round(b.page ?? 1);
+        const page = Math.min(totalPages, Math.max(1, rawPage));
+        if (page !== rawPage) normalizations.push(`redaction box page clamped from ${rawPage} to ${page}`);
+        return {
+          page,
+          x: Math.max(0, Math.min(100, b.x!)),
+          y: Math.max(0, Math.min(100, b.y!)),
+          w: Math.max(0.5, Math.min(100, b.w!)),
+          h: Math.max(0.5, Math.min(100, b.h!)),
+          label: typeof b.label === "string" ? b.label : undefined,
+        };
+      });
   }
 
-  const pageNum = Math.min(
-    totalPages,
-    Math.max(1, Number(options.page ?? 1))
+  if (options.box !== undefined) {
+    const parts = String(options.box)
+      .split(",")
+      .map((n) => Number.parseFloat(n.trim()));
+    if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
+      throw new PdfToolError(
+        "INVALID_BOX",
+        `Invalid redaction box "${String(options.box)}". Expected "x,y,width,height" percentages (0–100).`
+      );
+    }
+    const rawPage = Number(options.page ?? 1);
+    const pageNum = Math.min(totalPages, Math.max(1, Math.round(rawPage)));
+    if (pageNum !== rawPage) {
+      normalizations.push(`page clamped from ${rawPage} to ${pageNum}`);
+    }
+    const [xPct, yPct, wPct, hPct] = parts.map((n) => Math.max(0, Math.min(100, n)));
+    return [{ page: pageNum, x: xPct, y: yPct, w: wPct, h: hPct }];
+  }
+
+  if (options.autoDetectPii) {
+    return [];
+  }
+
+  throw new PdfToolError(
+    "MISSING_REDACTION_TARGET",
+    'Provide "boxes", "box", or set "autoDetectPii": true.'
   );
-  const [xPct, yPct, wPct, hPct] = String(options.box ?? "10,10,80,15")
-    .split(",")
-    .map((n) => Math.max(0, Math.min(100, Number.parseFloat(n.trim()) || 0)));
-  return [{ page: pageNum, x: xPct, y: yPct, w: wPct, h: hPct }];
 }
 
 export async function redactPdf(
@@ -303,10 +385,18 @@ export async function redactPdf(
   const doc = await loadPdfSafe(file.bytes);
   const pages = doc.getPages();
   const autoDetectPii = Boolean(options.autoDetectPii);
-  const boxes = resolveRedactionBoxes(options, pages.length);
+  const normalizations: string[] = [];
+  const boxes = resolveRedactionBoxes(options, pages.length, normalizations);
   const fillColor = parseHexColor(options.fillColor ?? "#000000");
+  if (fillColor.normalized) {
+    normalizations.push(`invalid fillColor "${String(options.fillColor)}" normalized to #000000`);
+  }
   const defaultLabel = String(options.labelText ?? "").trim();
-  const rasterScale = Math.min(2.5, Math.max(1, Number(options.rasterScale ?? 1.75)));
+  const rawScale = Number(options.rasterScale ?? 1.75);
+  const rasterScale = Math.min(2.5, Math.max(1, Number.isFinite(rawScale) ? rawScale : 1.75));
+  if (options.rasterScale !== undefined && rasterScale !== rawScale) {
+    normalizations.push(`rasterScale clamped from ${rawScale} to ${rasterScale}`);
+  }
   const isLightFill = fillColor.r * 0.299 + fillColor.g * 0.587 + fillColor.b * 0.114 > 0.6;
   const labelCss = isLightFill ? "#181714" : "#FFFFFF";
 
@@ -326,6 +416,14 @@ export async function redactPdf(
   }
 
   const beforeHash = (await sha256Hex(file.bytes)).slice(0, 12);
+
+  const appliedParams = {
+    boxes,
+    autoDetectPii,
+    piiHits: piiCount,
+    fillColor: fillColor.css,
+    rasterScale,
+  };
 
   if (typeof document !== "undefined") {
     const pdfjs = await import("pdfjs-dist");
@@ -390,6 +488,8 @@ export async function redactPdf(
       fileName: `${stripExt(file.name)}-redacted.pdf`,
       mimeType: "application/pdf",
       summary: `Irreversibly redacted ${boxes.length} region(s) across ${pagesWithBoxes.size} page(s) (PII hits: ${piiCount}, SHA-256: ${beforeHash}→${afterHash}).`,
+      appliedParams,
+      normalizations,
     };
   }
 
@@ -413,6 +513,8 @@ export async function redactPdf(
     fileName: `${stripExt(file.name)}-redacted.pdf`,
     mimeType: "application/pdf",
     summary: `Redacted ${boxes.length} region(s) (PII hits: ${piiCount}, SHA-256: ${beforeHash}→${afterHash}).`,
+    appliedParams,
+    normalizations,
   };
 }
 
@@ -428,18 +530,31 @@ export async function comparePdf(
   const pagesA = docA.getPageCount();
   const pagesB = docB.getPageCount();
 
+  const textA = await extractTextByPage(a.bytes).catch(() => [] as string[]);
+  const textB = await extractTextByPage(b.bytes).catch(() => [] as string[]);
+  const maxPages = Math.max(pagesA, pagesB);
+  const changedPages: number[] = [];
+  for (let i = 0; i < maxPages; i++) {
+    if ((textA[i] ?? "").trim() !== (textB[i] ?? "").trim()) {
+      changedPages.push(i + 1);
+    }
+  }
+
   const lines = [
     `PDF Comparison Report`,
     `File A: ${a.name} (${pagesA} pages, ${a.bytes.length} bytes)`,
     `File B: ${b.name} (${pagesB} pages, ${b.bytes.length} bytes)`,
     `Page count delta: ${pagesB - pagesA}`,
     `Size delta: ${b.bytes.length - a.bytes.length} bytes`,
+    `Pages with text differences: ${changedPages.length > 0 ? changedPages.join(", ") : "None"}`,
   ];
 
   return {
     bytes: await renderLinesToPdf(lines, "PDF Comparison Report"),
     fileName: "comparison-report.pdf",
     mimeType: "application/pdf",
-    summary: `Compared ${a.name} (${pagesA}p) vs ${b.name} (${pagesB}p).`,
+    summary: `Compared ${a.name} (${pagesA}p) vs ${b.name} (${pagesB}p); ${changedPages.length} page(s) differ.`,
+    appliedParams: { fileA: a.name, fileB: b.name, changedPages },
+    normalizations: [],
   };
 }
