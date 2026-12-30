@@ -559,6 +559,21 @@ describe("BM25 ToolRAG Retrieval Benchmark across all 29 tools", () => {
     expect(res.clarificationTool).toBe("add-watermark");
     expect(res.clarificationParam).toBe("text");
 
+    const echoed = reflexionValidateActions(
+      [
+        {
+          toolSlug: "add-watermark",
+          label: "Watermark",
+          reason: "Test",
+          options: { text: "watermark my pdf" },
+        },
+      ],
+      { pageCount: 4, fileCount: 1, userPrompt: "watermark my pdf" },
+      "test"
+    );
+    expect(echoed.ok).toBe(false);
+    expect(echoed.clarificationParam).toBe("text");
+
     const quoted = reflexionValidateActions(
       [
         {

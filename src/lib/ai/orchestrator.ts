@@ -537,12 +537,19 @@ export function checkParameterGrounding(
       ]);
       const explicitlyQuoted =
         userPrompt.includes(`"${text}"`) || userPrompt.includes(`'${text}'`);
-      if (text && genericWords.has(text.toLowerCase()) && !explicitlyQuoted) {
+      const echoedWholeCommand =
+        text.toLowerCase() === lower.trim() &&
+        /\b(watermark|stamp|pdf|add)\b/.test(lower);
+      if (
+        text &&
+        !explicitlyQuoted &&
+        (genericWords.has(text.toLowerCase()) || echoedWholeCommand)
+      ) {
         return {
           grounded: false,
           missingParam: "text",
           question: "What exact text would you like to use for the watermark?",
-          reason: `add-watermark.text="${text}" is a generic command word, not user-specified watermark text`,
+          reason: `add-watermark.text="${text}" is not user-specified watermark text`,
         };
       }
       if (text && !lower.includes(text.toLowerCase())) {
