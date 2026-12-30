@@ -515,14 +515,50 @@ export function checkParameterGrounding(
 
     case "add-watermark": {
       const text = typeof opts.text === "string" ? opts.text.trim() : "";
-      if (!text) return { grounded: true }; // Handled if imageDataUrl exists or schema check
-      if (!lower.includes(text.toLowerCase())) {
+      const hasImage = typeof opts.imageDataUrl === "string" && opts.imageDataUrl.length > 0;
+      if (!text && !hasImage) {
+        return {
+          grounded: false,
+          missingParam: "text",
+          question: "What exact text would you like to use for the watermark?",
+          reason: "add-watermark.text is empty",
+        };
+      }
+      const genericWords = new Set([
+        "watermark",
+        "watermarks",
+        "stamp",
+        "pdf",
+        "document",
+        "file",
+        "text",
+        "my",
+        "the",
+      ]);
+      const explicitlyQuoted =
+        userPrompt.includes(`"${text}"`) || userPrompt.includes(`'${text}'`);
+      if (text && genericWords.has(text.toLowerCase()) && !explicitlyQuoted) {
+        return {
+          grounded: false,
+          missingParam: "text",
+          question: "What exact text would you like to use for the watermark?",
+          reason: `add-watermark.text="${text}" is a generic command word, not user-specified watermark text`,
+        };
+      }
+      if (text && !lower.includes(text.toLowerCase())) {
         return {
           grounded: false,
           missingParam: "text",
           question: "What exact text would you like to use for the watermark?",
           reason: `add-watermark.text="${text}" is not grounded in prompt`,
         };
+      }
+      if (
+        typeof opts.pages === "string" &&
+        opts.pages.trim().toLowerCase() !== "all" &&
+        !isPageSpecGroundedInPrompt(opts.pages, userPrompt, pageCount)
+      ) {
+        opts.pages = "all";
       }
       return { grounded: true };
     }
@@ -600,6 +636,13 @@ export function checkParameterGrounding(
           reason: `redact-pdf.box="${opts.box}" is not grounded in prompt`,
         };
       }
+      if (
+        terms.length > 0 &&
+        opts.page !== undefined &&
+        !isPageSpecGroundedInPrompt(String(opts.page), userPrompt, pageCount)
+      ) {
+        delete opts.page;
+      }
       return { grounded: true };
     }
 
@@ -637,6 +680,7 @@ export function reflexionValidateActions(
   actionCalls: CanonicalizedTurn["actionCalls"],
   ctx: Pick<OrchestrationContext, "pageCount" | "fileCount"> & {
     userPrompt?: string;
+    hasImages?: boolean;
     skipPasswordGrounding?: boolean;
     skipGrounding?: boolean;
   },
@@ -645,8 +689,15 @@ export function reflexionValidateActions(
   const errors: string[] = [];
   const validated: PlannedToolAction[] = [];
 
-  for (let i = 0; i < actionCalls.length; i++) {
-    const call = actionCalls[i];
+  // Strip hallucinated jpg-to-pdf / scan-to-pdf when session has no images and other PDF actions exist
+  const filteredCalls =
+    ctx.hasImages === false &&
+    actionCalls.some((c) => c.toolSlug !== "jpg-to-pdf" && c.toolSlug !== "scan-to-pdf")
+      ? actionCalls.filter((c) => c.toolSlug !== "jpg-to-pdf" && c.toolSlug !== "scan-to-pdf")
+      : actionCalls;
+
+  for (let i = 0; i < filteredCalls.length; i++) {
+    const call = filteredCalls[i];
     const spec = TOOL_SPEC_BY_NAME.get(call.toolSlug);
     if (!spec) {
       errors.push(`Unknown tool "${call.toolSlug}".`);
