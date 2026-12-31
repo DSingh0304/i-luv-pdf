@@ -32,8 +32,25 @@ function stripTrailingPunct(value: string): string {
   return value.trim().replace(/[.,;:!?]+$/, "").trim();
 }
 
+function isPrimeNumber(n: number): boolean {
+  if (n < 2) return false;
+  if (n === 2) return true;
+  if (n % 2 === 0) return false;
+  for (let i = 3; i * i <= n; i += 2) {
+    if (n % i === 0) return false;
+  }
+  return true;
+}
+
 function extractPageExpression(prompt: string, pageCount: number): string | null {
   const lower = prompt.toLowerCase();
+  if (/\bprime\b/.test(lower) && pageCount >= 2) {
+    const primes: number[] = [];
+    for (let p = 2; p <= pageCount; p++) {
+      if (isPrimeNumber(p)) primes.push(p);
+    }
+    if (primes.length > 0) return primes.join(",");
+  }
   if (lower.includes("last page") && pageCount > 0) return String(pageCount);
   if (lower.includes("first page")) return "1";
   if (/\bodd\b/.test(lower)) return "odd";

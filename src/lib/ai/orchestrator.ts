@@ -1459,6 +1459,85 @@ export type ClarificationBindingResult =
  * Deterministically binds a user's clarification reply directly into the
  * pending tool's strict option object — zero regex/LLM drift or preset substitution.
  */
+function isPrimeNumber(n: number): boolean {
+  if (n < 2) return false;
+  if (n === 2) return true;
+  if (n % 2 === 0) return false;
+  for (let i = 3; i * i <= n; i += 2) {
+    if (n % i === 0) return false;
+  }
+  return true;
+}
+
+/**
+ * Resolves natural-language page expressions ("prime numbers", "odd", "even",
+ * "last page", "first 3 pages", "remove pages 2, 4-6") into a strict PAGE_SPEC string.
+ */
+export function resolvePageSelectionExpression(
+  input: string,
+  pageCount: number
+): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+
+  if (/^(?:all|odd|even|\d+(?:\s*-\s*\d+)?(?:\s*,\s*\d+(?:\s*-\s*\d+)?)*)$/i.test(trimmed)) {
+    return trimmed.replace(/\s+/g, "").toLowerCase();
+  }
+
+  if (/\bprime\b/.test(lower)) {
+    if (pageCount < 2) return null;
+    const primes: number[] = [];
+    for (let p = 2; p <= pageCount; p++) {
+      if (isPrimeNumber(p)) primes.push(p);
+    }
+    return primes.length > 0 ? primes.join(",") : null;
+  }
+
+  if (/\b(?:composite|non[-\s]?prime)\b/.test(lower)) {
+    if (pageCount < 4) return null;
+    const comps: number[] = [];
+    for (let n = 4; n <= pageCount; n++) {
+      if (!isPrimeNumber(n)) comps.push(n);
+    }
+    return comps.length > 0 ? comps.join(",") : null;
+  }
+
+  if (/\blast\s+page\b/.test(lower) && pageCount > 0) return String(pageCount);
+  if (/\bfirst\s+page\b/.test(lower)) return "1";
+  if (/\bodd\b/.test(lower)) return "odd";
+  if (/\beven\b/.test(lower)) return "even";
+  if (/\ball\b/.test(lower)) return "all";
+
+  const lastN = lower.match(/\blast\s+(\d+)\s+pages?\b/);
+  if (lastN?.[1] && pageCount > 0) {
+    const n = Math.min(pageCount, Number.parseInt(lastN[1], 10));
+    return `${pageCount - n + 1}-${pageCount}`;
+  }
+
+  const firstN = lower.match(/\bfirst\s+(\d+)\s+pages?\b/);
+  if (firstN?.[1]) {
+    const n = pageCount > 0
+      ? Math.min(pageCount, Number.parseInt(firstN[1], 10))
+      : Number.parseInt(firstN[1], 10);
+    return `1-${n}`;
+  }
+
+  const pageClause = lower.match(
+    /\bpages?\s+(\d+(?:\s*-\s*\d+)?(?:\s*(?:,|and)\s*\d+(?:\s*-\s*\d+)?)*)/
+  );
+  if (pageClause?.[1]) {
+    return pageClause[1].replace(/\s+and\s+/g, ",").replace(/\s+/g, "");
+  }
+
+  const matches = lower.match(/\b\d+(?:\s*-\s*\d+)?\b/g);
+  if (matches && matches.length > 0) {
+    return matches.map((m) => m.replace(/\s+/g, "")).join(",");
+  }
+
+  return null;
+}
+
 export function resolveClarificationReply(
   reply: ClarificationReply,
   pageCount: number
@@ -1503,13 +1582,13 @@ export function resolveClarificationReply(
       };
 
     case "remove-pages": {
-      const lower = answer.toLowerCase();
-      const pages =
-        lower === "last page" && pageCount > 0
-          ? String(pageCount)
-          : lower === "first page"
-            ? "1"
-            : answer.replace(/\s+/g, "");
+      const pages = resolvePageSelectionExpression(answer, pageCount);
+      if (!pages) {
+        return {
+          kind: "error",
+          error: `Could not understand page selection "${answer}". Use numbers/ranges like "1,3-5", "odd", "even", or "prime numbers".`,
+        };
+      }
       return {
         kind: "action",
         action: {
@@ -1522,13 +1601,13 @@ export function resolveClarificationReply(
     }
 
     case "extract-pages": {
-      const lower = answer.toLowerCase();
-      const pages =
-        lower === "last page" && pageCount > 0
-          ? String(pageCount)
-          : lower === "first page"
-            ? "1"
-            : answer.replace(/\s+/g, "");
+      const pages = resolvePageSelectionExpression(answer, pageCount);
+      if (!pages) {
+        return {
+          kind: "error",
+          error: `Could not understand page selection "${answer}". Use numbers/ranges like "1,3-5", "odd", "even", or "prime numbers".`,
+        };
+      }
       return {
         kind: "action",
         action: {

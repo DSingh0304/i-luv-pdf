@@ -3,7 +3,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ToolRunner } from "@/components/tools/ToolRunner";
-import { PrivacyBadge } from "@/components/ui/PrivacyBadge";
 import {
   CATEGORY_LABELS,
   getToolBySlug,
@@ -122,7 +121,6 @@ export default async function ToolPage({
           <h1 className="text-2xl font-bold tracking-tight text-ink-1 sm:text-3xl">
             {tool.name}
           </h1>
-          <PrivacyBadge mode={tool.mode} />
         </div>
 
         <p className="max-w-2xl text-sm text-ink-2">{tool.description}</p>
