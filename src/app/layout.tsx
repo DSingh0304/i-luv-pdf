@@ -18,15 +18,55 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://pdfs.ysinghc.in";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: "I-Luv-PDF | Fast, Privacy-First PDF Tools & AI Workbench",
+    default: "I-Luv-PDF | Fast, Privacy-First PDF & Image Tools",
     template: "%s | I-Luv-PDF",
   },
   description:
-    "29 free PDF tools and an AI PDF Assistant running privately in your browser on Cloudflare Serverless.",
+    "39 free PDF and image tools plus an AI assistant running privately in your browser on Cloudflare Serverless. Merge, split, compress, convert, OCR, redact, resize, and strip EXIF with zero uploads.",
+  keywords: [
+    "free pdf tools",
+    "merge pdf",
+    "compress pdf",
+    "split pdf",
+    "pdf to word",
+    "image converter",
+    "compress image",
+    "strip exif metadata",
+    "client side pdf editor",
+    "ai pdf assistant",
+  ],
   authors: [{ name: "Yuvraj & Deep" }],
   creator: "Yuvraj & Deep",
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+    },
+  },
+  openGraph: {
+    type: "website",
+    siteName: "I-Luv-PDF",
+    title: "I-Luv-PDF | Fast, Privacy-First PDF & Image Tools",
+    description:
+      "39 free browser-native PDF and image tools with an AI assistant. Zero file uploads, zero paywalls.",
+    url: "/",
+    images: [{ url: "/icon.svg", width: 512, height: 512, alt: "I-Luv-PDF" }],
+  },
+  twitter: {
+    card: "summary",
+    title: "I-Luv-PDF | Fast, Privacy-First PDF & Image Tools",
+    description:
+      "39 free browser-native PDF and image tools with an AI assistant. Zero file uploads.",
+  },
 };
 
 export const viewport: Viewport = {
