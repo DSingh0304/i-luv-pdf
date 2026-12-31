@@ -20,6 +20,7 @@ interface FileDropzoneProps {
   title?: string;
   subtitle?: string;
   compact?: boolean;
+  minHeightClass?: string;
   error?: string | null;
   onError?: (msg: string | null) => void;
   disabled?: boolean;
@@ -35,6 +36,7 @@ export function FileDropzone({
   title = "Drop PDF files here",
   subtitle = "or click to browse",
   compact = false,
+  minHeightClass,
   error = null,
   onError,
   disabled = false,
@@ -91,8 +93,8 @@ export function FileDropzone({
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
         className={`group relative flex flex-col items-center justify-center rounded-2xl border border-dashed text-center transition-all duration-200 ${
-          compact ? "min-h-[140px] px-5 py-6" : "min-h-[210px] px-6 py-10"
-        } ${
+          minHeightClass ?? (compact ? "min-h-[140px]" : "min-h-[210px]")
+        } ${compact ? "px-5 py-6" : "px-6 py-10"} ${
           disabled || atLimit
             ? "cursor-not-allowed opacity-60"
             : "cursor-pointer hover:border-[var(--text-primary)]"
