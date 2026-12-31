@@ -856,6 +856,7 @@ export function getClarifyingQuestionForMissingParams(
 ): string | null {
   switch (slug) {
     case "add-watermark":
+    case "watermark-image":
       if (!options.text && !options.imageDataUrl) {
         return "What exact text would you like to use for the watermark?";
       }

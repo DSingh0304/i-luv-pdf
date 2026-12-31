@@ -14,6 +14,7 @@ export interface PlanContext {
   prompt: string;
   pageCount: number;
   fileCount: number;
+  hasImages?: boolean;
 }
 
 export interface LocalPlanOutcome {
@@ -114,6 +115,7 @@ export function extractWatermarkText(prompt: string): string | null {
       "custom", "subtle", "light", "dark", "semi", "transparent", "tiled",
       "centered", "red", "blue", "green", "gray", "grey", "black", "pdf", "my",
       "please", "want", "need", "with", "use", "new", "make", "set", "this",
+      "image", "images", "photo", "photos", "picture",
     ]);
     if (!stopWords.has(word.toLowerCase())) {
       return word;
@@ -129,6 +131,7 @@ export function extractWatermarkText(prompt: string): string | null {
     const nonValues = new Set([
       "it", "this", "that", "pdf", "a", "an", "the", "my", "document", "doc",
       "file", "pages", "page", "all", "text", "here", "please", "now", "logo",
+      "image", "images", "photo", "photos", "picture",
     ]);
     if (candidate && !nonValues.has(candidate.toLowerCase())) {
       return candidate;
@@ -164,12 +167,215 @@ function extractPassword(prompt: string): string | null {
   return null;
 }
 
+function planImageActions(
+  lower: string,
+  prompt: string
+): LocalPlanOutcome | null {
+  const actions: PlannedToolAction[] = [];
+
+  if (/\bsvg\b/.test(lower) && /\b(png|jpe?g|webp|raster)\b/.test(lower)) {
+    const format = lower.includes("webp")
+      ? "webp"
+      : lower.includes("jpg") || lower.includes("jpeg")
+        ? "jpeg"
+        : "png";
+    const scaleMatch = lower.match(/\b([1-4])x\b/);
+    const scale = scaleMatch ? Number(scaleMatch[1]) : 2;
+    actions.push({
+      id: makeActionId(),
+      toolSlug: "svg-to-image",
+      label: `SVG to ${format.toUpperCase()} (${scale}x)`,
+      reason: `Rasterize SVG to ${format.toUpperCase()} at ${scale}x resolution.`,
+      options: { format, scale },
+    });
+  } else if (/\b(convert|export|save|turn|to)\b/.test(lower) && /\b(webp|png|jpe?g|avif|bmp)\b/.test(lower)) {
+    const targetFormat = lower.includes("webp")
+      ? "webp"
+      : lower.includes("avif")
+        ? "avif"
+        : lower.includes("bmp")
+          ? "bmp"
+          : lower.includes("png")
+            ? "png"
+            : "jpeg";
+    actions.push({
+      id: makeActionId(),
+      toolSlug: "image-converter",
+      label: `Convert Image to ${targetFormat.toUpperCase()}`,
+      reason: `Convert image format to ${targetFormat.toUpperCase()}.`,
+      options: { targetFormat, quality: 88 },
+    });
+  }
+
+  if (/\b(to pdf|make pdf|as pdf|pdf)\b/.test(lower) && !/\b(webp|png|jpe?g|avif|bmp)\b/.test(lower)) {
+    actions.push({
+      id: makeActionId(),
+      toolSlug: "jpg-to-pdf",
+      label: "Convert Images to PDF",
+      reason: "Combine uploaded image(s) into a PDF document.",
+      options: { pageSize: "a4", margin: "small" },
+    });
+  }
+
+  if (/\b(compress|shrink|smaller|reduce size|optimize)\b/.test(lower)) {
+    const qMatch = lower.match(/\bquality\s+(\d{2})\b/);
+    const quality = qMatch
+      ? Math.max(10, Math.min(95, Number(qMatch[1])))
+      : 75;
+    actions.push({
+      id: makeActionId(),
+      toolSlug: "compress-image",
+      label: `Compress Image (quality ${quality})`,
+      reason: "Reduce image file size while preserving sharpness.",
+      options: { quality, maxWidth: 0, outputFormat: "auto" },
+    });
+  }
+
+  if (/\b(resize|scale)\b/.test(lower)) {
+    const pctMatch = lower.match(/\b(\d{1,3})\s*%/);
+    const dimMatch = lower.match(/\b(\d{2,4})\s*[x×]\s*(\d{2,4})\b/);
+    const widthMatch = lower.match(/\b(?:width|w|to)\s+(\d{2,4})\s*(?:px)?\b/);
+    if (pctMatch) {
+      const scalePercent = Math.max(5, Math.min(400, Number(pctMatch[1])));
+      actions.push({
+        id: makeActionId(),
+        toolSlug: "resize-image",
+        label: `Resize Image (${scalePercent}%)`,
+        reason: `Scale image to ${scalePercent}%.`,
+        options: { mode: "percent", scalePercent, maintainAspect: true },
+      });
+    } else if (dimMatch) {
+      const width = Number(dimMatch[1]);
+      const height = Number(dimMatch[2]);
+      actions.push({
+        id: makeActionId(),
+        toolSlug: "resize-image",
+        label: `Resize Image (${width}×${height})`,
+        reason: `Resize image to ${width}×${height}px.`,
+        options: { mode: "dimensions", width, height, maintainAspect: false },
+      });
+    } else {
+      const width = widthMatch ? Number(widthMatch[1]) : 1200;
+      actions.push({
+        id: makeActionId(),
+        toolSlug: "resize-image",
+        label: `Resize Image (width ${width}px)`,
+        reason: `Resize image width to ${width}px keeping aspect ratio.`,
+        options: { mode: "dimensions", width, height: 0, maintainAspect: true },
+      });
+    }
+  }
+
+  if (/\bcrop\b/.test(lower)) {
+    actions.push({
+      id: makeActionId(),
+      toolSlug: "crop-image",
+      label: "Crop Image",
+      reason: "Crop image region.",
+      options: { xPct: 10, yPct: 10, wPct: 80, hPct: 80 },
+    });
+  }
+
+  if (/\b(rotate|flip)\b/.test(lower)) {
+    const angle = lower.includes("180")
+      ? "180"
+      : lower.includes("270")
+        ? "270"
+        : lower.includes("90")
+          ? "90"
+          : "0";
+    const flipHorizontal = /\b(flip horizontal|mirror|flip h)\b/.test(lower);
+    const flipVertical = /\b(flip vertical|flip v|upside down)\b/.test(lower);
+    actions.push({
+      id: makeActionId(),
+      toolSlug: "rotate-flip-image",
+      label: `Rotate / Flip Image (${angle}°)`,
+      reason: "Adjust image orientation.",
+      options: { angle, flipHorizontal, flipVertical },
+    });
+  }
+
+  if (/\b(watermark|stamp)\b/.test(lower)) {
+    const text = extractWatermarkText(prompt);
+    if (!text) {
+      return {
+        actions: [],
+        clarification: "What exact text would you like to use for the image watermark?",
+        clarificationTool: "watermark-image",
+        clarificationParam: "text",
+      };
+    }
+    actions.push({
+      id: makeActionId(),
+      toolSlug: "watermark-image",
+      label: `Watermark Image ("${text}")`,
+      reason: `Overlay text watermark "${text}" onto image.`,
+      options: { text, position: "bottom-right", opacity: 0.45, fontSize: 32 },
+    });
+  }
+
+  if (/\b(blur|pixelate|blackout|redact)\b/.test(lower)) {
+    const mode = lower.includes("blur")
+      ? "blur"
+      : lower.includes("blackout")
+        ? "blackout"
+        : "pixelate";
+    actions.push({
+      id: makeActionId(),
+      toolSlug: "blur-redact-image",
+      label: `${mode[0].toUpperCase() + mode.slice(1)} Image Region`,
+      reason: `Apply ${mode} mask to image.`,
+      options: { mode, xPct: 20, yPct: 20, wPct: 40, hPct: 25, intensity: 16 },
+    });
+  }
+
+  if (/\b(grayscale|greyscale|black and white|sepia|invert|brightness|contrast|saturation|filter)\b/.test(lower)) {
+    actions.push({
+      id: makeActionId(),
+      toolSlug: "image-filters",
+      label: "Apply Image Filters",
+      reason: "Apply color & tone adjustments.",
+      options: {
+        brightness: lower.includes("bright") ? 120 : 100,
+        contrast: lower.includes("contrast") ? 120 : 100,
+        saturation: 100,
+        grayscale: /\b(grayscale|greyscale|black and white)\b/.test(lower),
+        sepia: lower.includes("sepia"),
+        invert: lower.includes("invert"),
+      },
+    });
+  }
+
+  if (/\b(exif|metadata|strip|privacy)\b/.test(lower)) {
+    actions.push({
+      id: makeActionId(),
+      toolSlug: "strip-image-metadata",
+      label: "Strip EXIF Metadata",
+      reason: "Remove GPS, camera, and hidden EXIF/XMP metadata.",
+      options: { mode: "lossless" },
+    });
+  }
+
+  return actions.length > 0 ? { actions } : null;
+}
+
 /**
  * Rich deterministic planner with strict parameter fidelity and ambiguity checks.
  * Never invents preset labels like "CONFIDENTIAL" or dummy passwords like "protected".
  */
 export function planActionsLocallyDetailed(ctx: PlanContext): LocalPlanOutcome {
   const lower = ctx.prompt.toLowerCase();
+  const isExplicitImagePrompt =
+    ctx.hasImages === true ||
+    /\b(svg\s+to|strip\s+exif|exif|grayscale|greyscale|sepia|pixelate|resize\s+image|crop\s+image|compress\s+image|convert\s+(?:image\s+)?to\s+(?:webp|avif|bmp))\b/.test(
+      lower
+    );
+
+  if (isExplicitImagePrompt) {
+    const imgPlan = planImageActions(lower, ctx.prompt);
+    if (imgPlan) return imgPlan;
+  }
+
   const actions: PlannedToolAction[] = [];
 
   if (/\b(merge|combine|join|unite)\b/.test(lower) && ctx.fileCount >= 2) {
