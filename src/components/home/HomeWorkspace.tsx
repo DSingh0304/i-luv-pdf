@@ -122,7 +122,7 @@ export function HomeWorkspace() {
           <span className="text-brand">privately in your browser</span>.
         </h1>
         <p className="mx-auto max-w-2xl text-sm leading-relaxed text-ink-2 sm:text-base">
-          Merge, split, compress, convert, OCR, redact PDFs — plus convert,
+          Merge, split, compress, convert, OCR, redact PDFs, plus convert,
           compress, resize, crop, watermark, and strip EXIF from images in seconds.
         </p>
       </section>
@@ -161,7 +161,7 @@ export function HomeWorkspace() {
             <FileUp className="h-5 w-5" />
           </span>
           <p className="text-sm font-semibold text-ink-1 sm:text-base">
-            Drop PDF, images, or Office files here — or click to browse
+            Drop PDF, images, or Office files here, or click to browse
           </p>
           <p className="mt-1 text-xs text-ink-3">
             Auto-detects file type · Preloads directly into your chosen tool or AI Assistant
@@ -326,7 +326,7 @@ export function HomeWorkspace() {
             Local Browser Processing
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-ink-2">
-            Core PDF tools run inside your browser via WebAssembly — zero uploads
+            Core PDF tools run inside your browser via WebAssembly, with zero uploads
             for contracts, IDs, or bank statements.
           </p>
         </div>

@@ -574,7 +574,7 @@ export function planActionsLocallyDetailed(ctx: PlanContext): LocalPlanOutcome {
       return {
         actions: [],
         clarification:
-          'What should I redact — exact word(s) like "recursion", auto-detect PII (emails, phones, SSNs), or a page and box (x,y,width,height %)?',
+          'What should I redact: exact word(s) like "recursion", auto-detect PII (emails, phones, SSNs), or a page and box (x,y,width,height %)?',
         clarificationTool: "redact-pdf",
         clarificationParam: "box",
       };
@@ -702,7 +702,7 @@ export function planActionsLocallyDetailed(ctx: PlanContext): LocalPlanOutcome {
       return {
         actions: [],
         clarification:
-          'How would you like to split this PDF — each page separately, every N pages (e.g., "every 2 pages"), or a custom range (e.g., "1-3,5")?',
+          'How would you like to split this PDF: each page separately, every N pages (e.g., "every 2 pages"), or a custom range (e.g., "1-3,5")?',
         clarificationTool: "split-pdf",
         clarificationParam: "mode",
       };

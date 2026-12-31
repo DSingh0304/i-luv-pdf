@@ -6,7 +6,7 @@ import { AiMode } from "@/components/ai/AiMode";
 import { PrivacyBadge } from "@/components/ui/PrivacyBadge";
 
 export const metadata: Metadata = {
-  title: "AI PDF Assistant — Chain & Edit PDFs in Plain English",
+  title: "AI PDF Assistant: Chain & Edit PDFs in Plain English",
   description:
     "Describe multi-step PDF edits in plain English. Runs client-side with verified step-by-step execution, interactive confirmations, and instant download.",
   alternates: {

@@ -154,7 +154,7 @@ export async function addWatermark(
   if (!hasTextField && !imageDataUrl) {
     throw new PdfToolError(
       "MISSING_WATERMARK_TEXT",
-      'Watermark text is required. Pass an explicit "text" value (or "imageDataUrl") — default preset substitution is disabled.'
+      'Watermark text is required. Pass an explicit "text" value (or "imageDataUrl"); default preset substitution is disabled.'
     );
   }
   const text = hasTextField ? String(options.text).trim() : "";

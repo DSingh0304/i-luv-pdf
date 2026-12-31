@@ -20,7 +20,7 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "I-Luv-PDF — Fast, Privacy-First PDF Tools & AI Workbench",
+    default: "I-Luv-PDF | Fast, Privacy-First PDF Tools & AI Workbench",
     template: "%s | I-Luv-PDF",
   },
   description:

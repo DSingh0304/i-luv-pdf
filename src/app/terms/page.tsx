@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
 export const metadata: Metadata = {
-  title: "Terms of Use — I-Luv-PDF",
+  title: "Terms of Use",
   description: "Terms of use and acceptable usage guidelines for I-Luv-PDF.",
   alternates: { canonical: "/terms" },
 };
