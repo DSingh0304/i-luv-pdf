@@ -292,7 +292,8 @@ export function ToolRunner({ tool }: { tool: PdfToolDefinition }) {
                           <ArrowRight className="h-3 w-3 text-ink-3" />
                         </button>
                       ))}
-                    {result.mimeType === "application/pdf" && (
+                    {(result.mimeType === "application/pdf" ||
+                      result.mimeType.startsWith("image/")) && (
                       <button
                         type="button"
                         onClick={() => void handleChainTo("/ai")}

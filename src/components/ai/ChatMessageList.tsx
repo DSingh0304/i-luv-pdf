@@ -236,6 +236,9 @@ export function ChatMessageList({
   const endRef = useRef<HTMLDivElement>(null);
 
   const handleOpenInManual = async (att: ChatAttachment) => {
+    const destSlug = att.mimeType.startsWith("image/")
+      ? "image-converter"
+      : "organize-pdf";
     try {
       const res = await fetch(att.downloadUrl);
       const buf = await res.arrayBuffer();
@@ -246,9 +249,9 @@ export function ChatMessageList({
           bytes: new Uint8Array(buf),
         },
       ]);
-      router.push(`/tools/organize-pdf?chain=${encodeURIComponent(id)}`);
+      router.push(`/tools/${destSlug}?chain=${encodeURIComponent(id)}`);
     } catch {
-      router.push("/tools/organize-pdf");
+      router.push(`/tools/${destSlug}`);
     }
   };
 
@@ -501,7 +504,8 @@ export function ChatMessageList({
                         </div>
 
                         <div className="flex shrink-0 flex-wrap items-center gap-2">
-                          {att.mimeType === "application/pdf" && (
+                          {(att.mimeType === "application/pdf" ||
+                            att.mimeType.startsWith("image/")) && (
                             <button
                               type="button"
                               onClick={() => void handleOpenInManual(att)}
@@ -526,7 +530,13 @@ export function ChatMessageList({
                             }}
                           >
                             <Download className="h-3.5 w-3.5" />
-                            <span>Download PDF</span>
+                            <span>
+                              {att.mimeType.startsWith("image/")
+                                ? "Download Image"
+                                : att.mimeType === "application/pdf"
+                                  ? "Download PDF"
+                                  : "Download File"}
+                            </span>
                           </a>
                         </div>
                       </div>
