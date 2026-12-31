@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Instrument_Sans, JetBrains_Mono } from "next/font/google";
 import type { ReactNode } from "react";
-import { ConsentBanner } from "@/components/ui/ConsentBanner";
+import { AppShell } from "@/components/layout/AppShell";
 import "./globals.css";
 
 const instrumentSans = Instrument_Sans({
@@ -19,15 +19,18 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "I-Luv-PDF",
+  title: {
+    default: "I-Luv-PDF — Fast, Privacy-First PDF Tools & AI Workbench",
+    template: "%s | I-Luv-PDF",
+  },
   description:
-    "Fast, distraction-free AI PDF workspace and manual PDF utility suite running privately in your browser.",
+    "29 free PDF tools and an AI PDF Assistant running privately in your browser on Cloudflare Serverless.",
 };
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f2f5f1" },
-    { media: "(prefers-color-scheme: dark)", color: "#111110" },
+    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b0f19" },
   ],
 };
 
@@ -35,11 +38,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={`${instrumentSans.variable} ${jetbrainsMono.variable}`}
     >
       <body className="min-h-dvh antialiased">
-        {children}
-        <ConsentBanner />
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );

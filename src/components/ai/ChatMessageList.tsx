@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
   Download,
+  ExternalLink,
   FileText,
   Sparkles,
 } from "lucide-react";
+import { saveHandoffFiles } from "@/lib/cache/handoff-store";
 import type { ClarificationSpec } from "@/lib/ai/orchestrator";
 import { formatBytes } from "@/lib/file-validation";
 import { getToolBySlug } from "@/lib/tools/registry";
@@ -229,7 +232,25 @@ export function ChatMessageList({
   onSubmitClarification,
   onCancelClarification,
 }: ChatMessageListProps) {
+  const router = useRouter();
   const endRef = useRef<HTMLDivElement>(null);
+
+  const handleOpenInManual = async (att: ChatAttachment) => {
+    try {
+      const res = await fetch(att.downloadUrl);
+      const buf = await res.arrayBuffer();
+      const id = await saveHandoffFiles([
+        {
+          name: att.fileName,
+          mimeType: att.mimeType,
+          bytes: new Uint8Array(buf),
+        },
+      ]);
+      router.push(`/tools/organize-pdf?chain=${encodeURIComponent(id)}`);
+    } catch {
+      router.push("/tools/organize-pdf");
+    }
+  };
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -479,18 +500,35 @@ export function ChatMessageList({
                           </div>
                         </div>
 
-                        <a
-                          href={att.downloadUrl}
-                          download={att.fileName}
-                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-transform hover:opacity-90 active:scale-[0.98]"
-                          style={{
-                            backgroundColor: "var(--accent)",
-                            color: "var(--accent-fg)",
-                          }}
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          <span>Download PDF</span>
-                        </a>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          {att.mimeType === "application/pdf" && (
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenInManual(att)}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors hover:opacity-90"
+                              style={{
+                                borderColor: "var(--border-strong)",
+                                backgroundColor: "var(--bg-surface)",
+                                color: "var(--text-primary)",
+                              }}
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              <span>Open in Manual</span>
+                            </button>
+                          )}
+                          <a
+                            href={att.downloadUrl}
+                            download={att.fileName}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-transform hover:opacity-90 active:scale-[0.98]"
+                            style={{
+                              backgroundColor: "var(--accent)",
+                              color: "var(--accent-fg)",
+                            }}
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Download PDF</span>
+                          </a>
+                        </div>
                       </div>
                     ))}
                   </div>

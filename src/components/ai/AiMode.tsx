@@ -8,6 +8,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   ArrowRight,
   ArrowUp,
@@ -21,6 +22,7 @@ import {
   buildActiveEditorFiles,
   maskSensitiveOptions,
 } from "@/lib/ai/editor-handoff";
+import { loadHandoffFiles } from "@/lib/cache/handoff-store";
 import {
   buildClarificationSpec,
   buildVerifiedActionLabel,
@@ -77,6 +79,10 @@ function formatResetTimeDisplay(resetIso: string): string {
 }
 
 export function AiMode() {
+  const searchParams = useSearchParams();
+  const chainId = searchParams.get("chain");
+  const chainLoadedRef = useRef<string | null>(null);
+
   const [pdfs, setPdfs] = useState<LoadedPdf[]>([]);
   const [sessionStarted, setSessionStarted] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -93,6 +99,44 @@ export function AiMode() {
   // Immutable v0-compatible execution state + rich audit log for UI
   const [currentOutput, setCurrentOutput] = useState<PdfProcessOutput | null>(null);
   const [currentPageCount, setCurrentPageCount] = useState(0);
+
+  useEffect(() => {
+    if (!chainId || chainLoadedRef.current === chainId) return;
+    chainLoadedRef.current = chainId;
+    let cancelled = false;
+    void (async () => {
+      const payloads = await loadHandoffFiles(chainId);
+      if (cancelled || !payloads || payloads.length === 0) return;
+      const incomingFiles = payloads.map(
+        (p) =>
+          new File([new Uint8Array(p.bytes)], p.name, {
+            type: p.mimeType || "application/pdf",
+          })
+      );
+      const accepted: LoadedPdf[] = [];
+      for (const file of incomingFiles.slice(0, MAX_AI_PDFS)) {
+        const check = await readAndValidatePdf(file);
+        if (!check.ok) continue;
+        const pageCount = await countPdfPages(check.bytes);
+        accepted.push({
+          id: makeId("pdf"),
+          file,
+          payload: {
+            name: file.name,
+            mimeType: file.type || "application/pdf",
+            bytes: check.bytes,
+          },
+          pageCount,
+        });
+      }
+      if (!cancelled && accepted.length > 0) {
+        setPdfs(accepted);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [chainId]);
   const [revertEntries, setRevertEntries] = useState<AuditEntry[]>([]);
   const [auditLog, setAuditLog] = useState<AuditLogItem[]>([]);
 
