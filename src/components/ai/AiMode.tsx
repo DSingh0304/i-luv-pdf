@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type KeyboardEvent,
 } from "react";
 import { useSearchParams } from "next/navigation";
@@ -14,8 +15,10 @@ import {
   ArrowUp,
   FileText,
   History,
-  Loader2,
+  Image as ImageIcon,
+  MessageSquarePlus,
   Plus,
+  Square,
   X,
 } from "lucide-react";
 import {
@@ -66,7 +69,7 @@ function makeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
-const MAX_PROMPT_CHARS = 400;
+const MAX_PROMPT_CHARS = 800;
 const AI_ACCEPT_ATTR =
   ".pdf,application/pdf,image/png,image/jpeg,image/webp,image/avif,image/bmp,image/gif,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.bmp,.gif,.svg";
 
@@ -192,7 +195,10 @@ export function AiMode() {
   const [mobileAuditOpen, setMobileAuditOpen] = useState(false);
 
   const addInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const objectUrlsRef = useRef<string[]>([]);
+  const [chatDragging, setChatDragging] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -620,15 +626,23 @@ export function AiMode() {
     }
 
     if (attachments.length > 0) {
+      const lastSlug = actions[actions.length - 1]?.toolSlug ?? "";
+      const followUps = lastPdfOut?.mimeType.startsWith("image/")
+        ? ["Compress quality 75", "Resize width 800px", "Strip EXIF metadata", "Convert to PDF"]
+            .filter((s) => !(lastSlug === "compress-image" && s.startsWith("Compress")))
+        : ["Compress balanced", "Add page numbers", "Summarize this PDF", "Undo last step"]
+            .filter((s) => !(lastSlug === "compress-pdf" && s.startsWith("Compress")));
+
       setMessages((prev) => [
         ...prev,
         {
           id: makeId("msg"),
           role: "assistant",
-          content: `Verified execution complete:\n${receiptLines.join("\n")}`,
+          content: `**Execution complete** (${receiptLines.length} step${receiptLines.length === 1 ? "" : "s"}):\n${receiptLines.join("\n")}`,
           timestamp: formatTime(new Date()),
           source,
           attachments,
+          followUps,
         },
       ]);
     }
@@ -687,9 +701,14 @@ export function AiMode() {
       }))
       .filter((h) => h.content.length > 0);
 
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     const res = await fetch("/api/ai/plan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
       body: JSON.stringify({
         prompt: text,
         pageCount: currentPageCount,
@@ -790,10 +809,14 @@ export function AiMode() {
         {
           id: makeId("msg"),
           role: "assistant",
-          content:
-            'I couldn\'t match that to a PDF operation. Try phrasing like "remove page 2", "merge all PDFs", "rotate 90 degrees", "compress balanced", or "watermark with 24429".',
+          content: hasImages
+            ? 'I couldn\'t match that to an action. You can ask questions, or try **"convert to webp"**, **"compress quality 75"**, **"resize width 800px"**, **"strip EXIF"**, or **"watermark with SAMPLE"**.'
+            : 'I couldn\'t match that to an action. You can ask me to summarize this PDF, or try **"remove prime numbered pages"**, **"merge all PDFs"**, **"rotate 90 degrees"**, **"compress balanced"**, or **"watermark with DRAFT"**.',
           timestamp: formatTime(new Date()),
           source,
+          followUps: hasImages
+            ? ["Convert to WebP", "Compress quality 75", "What can you do?"]
+            : ["Summarize this PDF", "Compress balanced", "What can you do?"],
         },
       ]);
       return;
@@ -915,20 +938,93 @@ export function AiMode() {
     ]);
   };
 
+  const handleClearChat = () => {
+    if (busy) return;
+    setPendingClarification(null);
+    setMessages([
+      {
+        id: makeId("msg"),
+        role: "assistant",
+        content: hasImages
+          ? `Started a fresh chat with **${pdfs.length}** image${pdfs.length === 1 ? "" : "s"} ready. Ask me anything or describe an edit.`
+          : `Started a fresh chat with **${pdfs.length}** PDF${pdfs.length === 1 ? "" : "s"} (${currentPageCount} pages) ready. Ask me to summarize or describe an edit.`,
+        timestamp: formatTime(new Date()),
+        source: "session",
+      },
+    ]);
+  };
+
+  const handleStopGenerating = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setBusy(false);
+    setThinkingLabel("");
+  };
+
   const handleSend = async (rawPrompt?: string) => {
     const text = (rawPrompt ?? prompt).trim().slice(0, MAX_PROMPT_CHARS);
     if (!text || busy || isQuotaPaused || pdfs.length === 0) return;
 
-    // If an unresolved clarification is active and user replies via the bottom
-    // chat bar (not clicking a suggestion pill), bind it directly to the pending tool!
-    if (!rawPrompt && pendingClarification) {
+    const lower = text.toLowerCase();
+
+    // Direct chat shortcuts for Undo / Revert / Reset
+    if (/^(?:undo|undo\s+last(?:\s+step)?|revert|revert\s+last(?:\s+step)?)[!.?\s]*$/.test(lower)) {
       setPrompt("");
-      setUploadError(null);
-      await handleSubmitClarification(pendingClarification, text);
+      const lastActive = [...revertEntries].reverse().find((e) => !e.reverted);
+      if (!lastActive) {
+        setMessages((prev) => [
+          ...prev,
+          { id: makeId("msg"), role: "user", content: text, timestamp: formatTime(new Date()) },
+          {
+            id: makeId("msg"),
+            role: "assistant",
+            content: "There are no completed edits to undo yet.",
+            timestamp: formatTime(new Date()),
+            source: "session",
+          },
+        ]);
+        return;
+      }
+      setMessages((prev) => [
+        ...prev,
+        { id: makeId("msg"), role: "user", content: text, timestamp: formatTime(new Date()) },
+      ]);
+      await handleToggleRevert(lastActive.id);
       return;
     }
 
+    if (/^(?:reset|reset\s+all|start\s+over)[!.?\s]*$/.test(lower)) {
+      setPrompt("");
+      await handleResetAll();
+      return;
+    }
+
+    // Smart clarification escape hatch: don't force cancellation, greetings,
+    // or pivot commands into the previously pending tool!
+    if (!rawPrompt && pendingClarification) {
+      const isCancel = /^(?:cancel|never\s*mind|forget\s+it|stop|skip|no)[!.?\s]*$/.test(lower);
+      const isPivotOrChat =
+        /^(?:hi|hello|hey|what\s+can\s+you\s+do|help|summarize|actually|instead|wait)\b/.test(lower) ||
+        /\binstead\b/.test(lower);
+
+      if (isCancel) {
+        setPrompt("");
+        handleCancelClarification(pendingClarification);
+        return;
+      }
+      if (!isPivotOrChat) {
+        setPrompt("");
+        setUploadError(null);
+        await handleSubmitClarification(pendingClarification, text);
+        return;
+      }
+      setPendingClarification(null);
+    }
+
     setPrompt("");
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+    }
     setUploadError(null);
     const now = formatTime(new Date());
 
@@ -938,11 +1034,24 @@ export function AiMode() {
     ]);
 
     setBusy(true);
-    setThinkingLabel("Planning steps...");
+    setThinkingLabel("Thinking...");
 
     try {
       await requestPlan(text);
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: makeId("msg"),
+            role: "assistant",
+            content: "Stopped generating. Your files were not modified.",
+            timestamp: formatTime(new Date()),
+            source: "session",
+          },
+        ]);
+        return;
+      }
       const msg =
         err instanceof Error ? err.message : "Something went wrong.";
       setMessages((prev) => [
@@ -953,9 +1062,11 @@ export function AiMode() {
           content: msg,
           timestamp: formatTime(new Date()),
           isError: true,
+          retryPrompt: text,
         },
       ]);
     } finally {
+      abortControllerRef.current = null;
       setBusy(false);
       setThinkingLabel("");
     }
@@ -1266,8 +1377,40 @@ export function AiMode() {
       }}
     >
       {/* Primary Pane: AI Chat Window */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Compact top strip with loaded PDFs */}
+      <div
+        className="relative flex min-w-0 flex-1 flex-col"
+        onDragOver={(e: DragEvent<HTMLDivElement>) => {
+          e.preventDefault();
+          if (pdfs.length < MAX_AI_PDFS) setChatDragging(true);
+        }}
+        onDragLeave={(e: DragEvent<HTMLDivElement>) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+          setChatDragging(false);
+        }}
+        onDrop={(e: DragEvent<HTMLDivElement>) => {
+          e.preventDefault();
+          setChatDragging(false);
+          if (e.dataTransfer.files?.length) {
+            void handleAddFiles(Array.from(e.dataTransfer.files));
+          }
+        }}
+      >
+        {chatDragging && (
+          <div
+            className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed backdrop-blur-xs"
+            style={{
+              borderColor: "var(--brand-dot)",
+              backgroundColor: "var(--brand-soft)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <span className="text-sm font-semibold">
+              Drop PDF or image files to add to chat
+            </span>
+          </div>
+        )}
+
+        {/* Compact top strip with loaded files */}
         <div
           className="flex min-h-[48px] shrink-0 items-center justify-between gap-2 border-b px-3 py-2 sm:px-4"
           style={{
@@ -1285,10 +1428,17 @@ export function AiMode() {
                   borderColor: "var(--border-subtle)",
                 }}
               >
-                <FileText
-                  className="h-3 w-3 shrink-0"
-                  style={{ color: "var(--brand-dot)" }}
-                />
+                {p.payload.mimeType.startsWith("image/") ? (
+                  <ImageIcon
+                    className="h-3 w-3 shrink-0"
+                    style={{ color: "var(--brand-dot)" }}
+                  />
+                ) : (
+                  <FileText
+                    className="h-3 w-3 shrink-0"
+                    style={{ color: "var(--brand-dot)" }}
+                  />
+                )}
                 <span className="max-w-[130px] truncate font-medium">
                   {p.file.name}
                 </span>
@@ -1315,7 +1465,7 @@ export function AiMode() {
                 <input
                   ref={addInputRef}
                   type="file"
-                  accept=".pdf,application/pdf"
+                  accept={AI_ACCEPT_ATTR}
                   multiple
                   className="hidden"
                   onChange={(e) => {
@@ -1350,33 +1500,54 @@ export function AiMode() {
             </span>
           </div>
 
-          {/* Mobile / Tablet Audit Trail trigger */}
-          <button
-            type="button"
-            onClick={() => setMobileAuditOpen(true)}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium lg:hidden"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-primary)",
-            }}
-          >
-            <History className="h-3.5 w-3.5" />
-            <span>Audit</span>
-            <span
-              className="rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none"
+          <div className="flex shrink-0 items-center gap-1.5">
+            {messages.length > 1 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleClearChat}
+                title="Start a new chat keeping your uploaded files"
+                aria-label="New chat"
+                className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors hover:opacity-85 disabled:opacity-40"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">New Chat</span>
+              </button>
+            )}
+
+            {/* Mobile / Tablet Audit Trail trigger */}
+            <button
+              type="button"
+              onClick={() => setMobileAuditOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium lg:hidden"
               style={{
-                backgroundColor:
-                  runningCount > 0 ? "var(--status-run-bg)" : "var(--bg-subtle)",
-                color:
-                  runningCount > 0
-                    ? "var(--status-run)"
-                    : "var(--text-secondary)",
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
               }}
             >
-              {auditLog.length}
-            </span>
-          </button>
+              <History className="h-3.5 w-3.5" />
+              <span>Audit</span>
+              <span
+                className="rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none"
+                style={{
+                  backgroundColor:
+                    runningCount > 0 ? "var(--status-run-bg)" : "var(--bg-subtle)",
+                  color:
+                    runningCount > 0
+                      ? "var(--status-run)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                {auditLog.length}
+              </span>
+            </button>
+          </div>
         </div>
 
         {uploadError && (
@@ -1460,23 +1631,30 @@ export function AiMode() {
             }}
           >
             <textarea
+              ref={textareaRef}
               rows={1}
               maxLength={MAX_PROMPT_CHARS}
               value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => {
+                setPrompt(e.target.value);
+                e.target.style.height = "auto";
+                e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
+              }}
               onKeyDown={onInputKeyDown}
               disabled={busy || isQuotaPaused}
               placeholder={
                 isQuotaPaused
                   ? "AI paused until daily neurons reset..."
                   : pendingClarification
-                    ? pendingClarification.spec.placeholder || "Answer the question above..."
-                    : "Ask to merge, remove pages, rotate, compress, watermark..."
+                    ? pendingClarification.spec.placeholder || "Answer above, or type 'cancel'..."
+                    : hasImages
+                      ? "Chat or edit image (convert, compress, resize, crop, blur, strip EXIF)..."
+                      : "Chat, ask to summarize, or edit (remove prime pages, compress, watermark)..."
               }
-              aria-label="AI PDF prompt"
-              className="max-h-28 min-h-[36px] flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-[var(--text-muted)]"
+              aria-label="AI assistant prompt"
+              className="max-h-36 min-h-[36px] flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-[var(--text-muted)]"
             />
-            {prompt.length >= MAX_PROMPT_CHARS - 100 && !isQuotaPaused && (
+            {prompt.length >= MAX_PROMPT_CHARS - 120 && !isQuotaPaused && (
               <span
                 className="shrink-0 self-center font-mono text-[10px]"
                 style={{ color: "var(--text-muted)" }}
@@ -1484,22 +1662,34 @@ export function AiMode() {
                 {prompt.length}/{MAX_PROMPT_CHARS}
               </span>
             )}
-            <button
-              type="submit"
-              disabled={!prompt.trim() || busy || isQuotaPaused}
-              aria-label="Send prompt"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-35"
-              style={{
-                backgroundColor: "var(--accent)",
-                color: "var(--accent-fg)",
-              }}
-            >
-              {busy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
+            {busy ? (
+              <button
+                type="button"
+                onClick={handleStopGenerating}
+                aria-label="Stop generating"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-opacity hover:opacity-85"
+                style={{
+                  borderColor: "var(--border-strong)",
+                  backgroundColor: "var(--bg-surface)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!prompt.trim() || isQuotaPaused}
+                aria-label="Send prompt"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-35"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
                 <ArrowUp className="h-4 w-4" />
-              )}
-            </button>
+              </button>
+            )}
           </form>
         </div>
       </div>

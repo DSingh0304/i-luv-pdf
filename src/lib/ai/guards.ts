@@ -3,13 +3,13 @@ import { z } from "zod";
 export const AI_LIMITS = {
   /** Hard cap on raw JSON request body size in bytes. */
   maxBodyBytes: 8192,
-  /** Maximum characters allowed in a user PDF command prompt. */
-  maxPromptChars: 400,
+  /** Maximum characters allowed in a user command prompt. */
+  maxPromptChars: 800,
   /** Sanity bounds for numeric metadata sent with prompts. */
   maxPageCount: 10_000,
   maxFileCount: 50,
   /** Maximum output tokens requested from Workers AI per call. */
-  maxOutputTokens: 280,
+  maxOutputTokens: 360,
   /** Maximum number of tool actions accepted from a single AI response. */
   maxActions: 6,
   /** Maximum wall-clock duration for a Workers AI inference call (ms). */
