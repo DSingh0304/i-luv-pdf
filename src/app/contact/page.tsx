@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowLeft, Coffee, ExternalLink, Mail, MessageSquare } from "lucide-react";
 
 export const metadata: Metadata = {
-  title: "Contact — I-Luv-PDF",
+  title: "Contact",
   description:
     "Report bugs, request PDF tools, or get in touch with the I-Luv-PDF team.",
   alternates: { canonical: "/contact" },

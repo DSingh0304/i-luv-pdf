@@ -863,7 +863,7 @@ export function getClarifyingQuestionForMissingParams(
       return null;
     case "split-pdf":
       if (!options.mode) {
-        return 'How should I split this PDF — every page, every N pages (e.g. "every 2 pages"), or specific ranges (e.g. "1-3,5")?';
+        return 'How should I split this PDF: every page, every N pages (e.g. "every 2 pages"), or specific ranges (e.g. "1-3,5")?';
       }
       if (options.mode === "ranges" && !options.ranges) {
         return 'Which page ranges should I extract for the split (e.g. "1-3,5")?';

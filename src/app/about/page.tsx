@@ -3,9 +3,9 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
 export const metadata: Metadata = {
-  title: "About — I-Luv-PDF",
+  title: "About",
   description:
-    "About I-Luv-PDF — fast, privacy-first AI and visual manual PDF workspace running locally in your browser.",
+    "About I-Luv-PDF: fast, privacy-first AI and visual manual PDF workspace running locally in your browser.",
   alternates: { canonical: "/about" },
 };
 
@@ -38,7 +38,7 @@ export default function AboutPage() {
             I-Luv-PDF, created and maintained by{" "}
             <strong className="font-semibold text-ink-1">Yuvraj &amp; Deep</strong>,
             combines an AI natural-language PDF assistant with 29 visual manual PDF
-            tools—running privately in your browser on Cloudflare Workers.
+            tools, running privately in your browser on Cloudflare Workers.
           </p>
         </header>
 

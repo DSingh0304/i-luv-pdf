@@ -404,7 +404,7 @@ export function AiMode() {
                 pdfs[0].payload.mimeType.startsWith("image/")
                   ? formatBytes(pdfs[0].payload.bytes.length)
                   : `${pdfs[0].pageCount} page${pdfs[0].pageCount === 1 ? "" : "s"}`
-              }). Tell me what you want to do with it — edits run privately in your browser.`
+              }). Tell me what you want to do with it; edits run privately in your browser.`
             : `Loaded ${pdfs.length} PDFs (${pdfs.map((p) => p.file.name).join(", ")}). Tell me how you'd like to merge, edit, compress, or convert them.`,
         timestamp: formatTime(new Date()),
       },
@@ -760,7 +760,7 @@ export function AiMode() {
         {
           id: makeId("msg"),
           role: "assistant",
-          content: `Parameter validation failed — no files were modified:\n• ${data.errors!.join("\n• ")}`,
+          content: `Parameter validation failed (no files were modified):\n• ${data.errors!.join("\n• ")}`,
           timestamp: formatTime(new Date()),
           source,
           isError: true,
@@ -894,7 +894,7 @@ export function AiMode() {
       {
         id: makeId("msg"),
         role: "assistant",
-        content: "Cancelled — no files were modified.",
+        content: "Cancelled. No files were modified.",
         timestamp: formatTime(new Date()),
         source: "clarification-gate",
       },
@@ -1057,7 +1057,7 @@ export function AiMode() {
       {
         id: makeId("msg"),
         role: "assistant",
-        content: "Cancelled — no files were modified.",
+        content: "Cancelled. No files were modified.",
         timestamp: formatTime(new Date()),
         source: "safety-gate",
       },

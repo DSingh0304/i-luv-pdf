@@ -7,7 +7,7 @@ import type { VisualToolEditorProps } from "./types";
 const HTML_TEMPLATES: { label: string; code: string }[] = [
   {
     label: "Invoice",
-    code: `<h1>Invoice #1042</h1>\n<p><strong>Client:</strong> Acme Corp</p>\n<p>Design & Engineering — $2,400</p>\n<p><em>Thank you for your business.</em></p>`,
+    code: `<h1>Invoice #1042</h1>\n<p><strong>Client:</strong> Acme Corp</p>\n<p>Design & Engineering ($2,400)</p>\n<p><em>Thank you for your business.</em></p>`,
   },
   {
     label: "Resume",

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy — I-Luv-PDF",
+  title: "Privacy Policy",
   description:
     "How I-Luv-PDF handles your documents, browser cache, AI planning metadata, and advertising consent.",
   alternates: { canonical: "/privacy" },
@@ -83,7 +83,7 @@ export default function PrivacyPage() {
           <p className="text-sm leading-relaxed text-ink-2">
             We store your light/dark theme preference in browser local storage.
             Optional advertising scripts load only when enabled and respect Google
-            Consent Mode v2 preferences—you can decline ad personalization at any
+            Consent Mode v2 preferences, so you can decline ad personalization at any
             time without losing access to any feature.
           </p>
         </section>

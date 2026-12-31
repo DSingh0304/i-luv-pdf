@@ -24,7 +24,7 @@ export function SupportBmcCard({
             <Heart className="h-4 w-4 text-brand" />
             <span>
               {processingMs !== undefined
-                ? `Processed locally in ${(processingMs / 1000).toFixed(2)}s — zero uploads`
+                ? `Processed locally in ${(processingMs / 1000).toFixed(2)}s with zero uploads`
                 : "Keep I-Luv-PDF 100% Free & Ad-Light"}
             </span>
           </div>

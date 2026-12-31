@@ -446,7 +446,7 @@ export function checkParameterGrounding(
           return {
             grounded: false,
             missingParam: "mode",
-            question: "How would you like to split this PDF — each page separately, every N pages, or custom page ranges?",
+            question: "How would you like to split this PDF: each page separately, every N pages, or custom page ranges?",
             reason: 'split-pdf.mode="each_page" is not grounded in prompt',
           };
         }
@@ -480,7 +480,7 @@ export function checkParameterGrounding(
       return {
         grounded: false,
         missingParam: "mode",
-        question: "How would you like to split this PDF — each page separately, every N pages, or custom page ranges?",
+        question: "How would you like to split this PDF: each page separately, every N pages, or custom page ranges?",
         reason: `split-pdf.mode="${mode}" is missing/invalid`,
       };
     }
@@ -631,7 +631,7 @@ export function checkParameterGrounding(
         return {
           grounded: false,
           missingParam: "box",
-          question: "What should I redact — draw boxes below, enter exact words, or enable Auto-detect PII?",
+          question: "What should I redact: draw boxes below, enter exact words, or enable Auto-detect PII?",
           reason: "redact-pdf.autoDetectPii=true is not grounded in prompt",
         };
       }

@@ -441,7 +441,7 @@ export function ManualMode() {
                   {selectedTool.multiple
                     ? `Upload ${selectedTool.minFiles ? `${selectedTool.minFiles}+` : "1+"} compatible files`
                     : "Upload 1 compatible file"}
-                  {allowZeroFiles ? " (optional — or write HTML next)" : ""}
+                  {allowZeroFiles ? " (optional, or write HTML next)" : ""}
                 </p>
               </div>
             </div>

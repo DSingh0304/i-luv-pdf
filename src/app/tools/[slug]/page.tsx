@@ -28,7 +28,7 @@ export async function generateMetadata({
       ? "Free Online Image Tool"
       : "Free Online PDF Tool";
   return {
-    title: `${tool.name} — ${kindLabel}`,
+    title: `${tool.name} (${kindLabel})`,
     description: tool.description,
   };
 }

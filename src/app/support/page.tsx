@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 
 export const metadata: Metadata = {
-  title: "Support I-Luv-PDF — Keep Every Tool Free",
+  title: "Support I-Luv-PDF: Keep Every Tool Free",
   description:
     "Help keep I-Luv-PDF 100% free, fast, and privacy-first with zero paywalls and zero file uploads.",
   alternates: {
@@ -35,7 +35,7 @@ const SUPPORT_FAQS = [
     a: "Contributions cover domain renewal, Cloudflare Workers edge routing, and free daily AI Assistant runs so nobody hits a paywall.",
   },
   {
-    q: "I use an ad blocker — is that okay?",
+    q: "I use an ad blocker, is that okay?",
     a: "Yes! Every tool works identically with or without an ad blocker. When an ad slot is blocked or consent is declined, we show a subtle support card with zero nag popups.",
   },
 ];
@@ -114,7 +114,7 @@ export default function SupportPage() {
             <div className="h-full w-2/3 rounded-full bg-ok" />
           </div>
           <p className="mt-2 text-xs text-ink-3">
-            Running client-first architecture keeps server bills minimal—every
+            Running client-first architecture keeps server bills minimal. Every
             coffee covers weeks of free public access.
           </p>
 
