@@ -732,6 +732,20 @@ export function AiMode() {
       return;
     }
 
+    if (status === "chat" && data.reply) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId("msg"),
+          role: "assistant",
+          content: data.reply!,
+          timestamp: formatTime(new Date()),
+          source,
+        },
+      ]);
+      return;
+    }
+
     if (status === "needs_clarification" && data.question) {
       const spec =
         data.clarification ?? buildClarificationSpec(data.question, text);

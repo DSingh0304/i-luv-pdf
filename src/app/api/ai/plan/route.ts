@@ -18,10 +18,13 @@ import {
 import {
   buildClarificationSpec,
   buildConfirmationGate,
+  buildConversationalReply,
   canonicalizeRawCalls,
   executeSearchTools,
+  extractChatReplyText,
   extractJsonActions,
   extractModelText,
+  isDocumentQuestion,
   isKeepAsPdfCorrection,
   redactOptionsForLog,
   reflexionValidateActions,
@@ -245,6 +248,47 @@ export async function POST(req: Request) {
           status: "no_match",
           source: "conversation-memory",
           actions: [],
+          retrievedTools: [],
+        } satisfies OrchestrationResponse);
+      }
+    }
+  }
+
+  // 2d. Document Q&A inspection trigger & instant conversational shortcuts (0 neurons spent)
+  if (!clarificationReply) {
+    if (
+      isDocumentQuestion(prompt, hasImages) &&
+      (!observations || observations.length === 0) &&
+      pageCount > 0
+    ) {
+      const inspectionRequests = [
+        { tool: "read_page" as const, params: { page: 1 } },
+        ...(pageCount > 1
+          ? [{ tool: "read_page" as const, params: { page: 2 } }]
+          : []),
+      ];
+      return NextResponse.json({
+        status: "needs_inspection",
+        source: "doc-qa-inspector",
+        actions: [],
+        retrievedTools: [],
+        inspectionRequests,
+      } satisfies OrchestrationResponse);
+    }
+
+    if (!observations || observations.length === 0) {
+      const instantChat = buildConversationalReply({
+        prompt,
+        pageCount,
+        fileCount,
+        hasImages,
+      });
+      if (instantChat) {
+        return NextResponse.json({
+          status: "chat",
+          source: "local-chat",
+          actions: [],
+          reply: instantChat,
           retrievedTools: [],
         } satisfies OrchestrationResponse);
       }
@@ -626,6 +670,27 @@ export async function POST(req: Request) {
       return NextResponse.json(finalResponse);
     }
 
+    // Conversational / Q&A reply when no tool calls are emitted
+    const chatReply = extractChatReplyText(llmRes.text);
+    if (chatReply) {
+      const localCheck = planActionsLocallyDetailed({
+        prompt,
+        pageCount,
+        fileCount,
+        hasImages,
+      });
+      if (localCheck.actions.length === 0 && !localCheck.clarification) {
+        return NextResponse.json({
+          status: "chat",
+          source: activeSource ?? "llm",
+          model: cfModelName,
+          actions: [],
+          reply: chatReply,
+          retrievedTools: retrievedNames,
+        } satisfies OrchestrationResponse);
+      }
+    }
+
     // Empty or unparseable output -> retry once with Reflexion feedback
     if (turn < MAX_REACT_TURNS) {
       messages.push({ role: "assistant", content: llmRes.text || "[]" });
@@ -709,6 +774,25 @@ export async function POST(req: Request) {
       retrievedTools: retrievedNames,
     };
     return NextResponse.json(response);
+  }
+
+  if (validated.validatedActions.length === 0) {
+    const fallbackChat = buildConversationalReply({
+      prompt,
+      pageCount,
+      fileCount,
+      hasImages,
+      observations,
+    });
+    if (fallbackChat) {
+      return NextResponse.json({
+        status: "chat",
+        source: "local-chat",
+        actions: [],
+        reply: fallbackChat,
+        retrievedTools: retrievedNames,
+      } satisfies OrchestrationResponse);
+    }
   }
 
   return NextResponse.json(

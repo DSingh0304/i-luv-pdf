@@ -3,11 +3,14 @@ import { TOOL_CATALOG } from "../tools/registry";
 import {
   buildClarificationSpec,
   buildConfirmationGate,
+  buildConversationalReply,
   buildVerifiedActionLabel,
   canonicalizeRawCalls,
   checkParameterGrounding,
   executeSearchTools,
+  extractChatReplyText,
   extractJsonActions,
+  isDocumentQuestion,
   isKeepAsPdfCorrection,
   isPasswordGroundedInPrompt,
   redactOptionsForLog,
@@ -507,6 +510,29 @@ describe("ReAct Orchestrator, Canonicalization, Reflexion & DAG Ordering", () =>
     if (rangeRes.kind === "action") {
       expect(rangeRes.action.options).toEqual({ pages: "2,4-6" });
     }
+  });
+
+  it("supports conversational chat, capability Q&A, and document Q&A extraction", () => {
+    const hi = buildConversationalReply({
+      prompt: "hey there!",
+      pageCount: 23,
+      fileCount: 1,
+    });
+    expect(hi).toContain("23 pages");
+
+    const caps = buildConversationalReply({
+      prompt: "what can you do?",
+      pageCount: 5,
+      fileCount: 1,
+    });
+    expect(caps).toContain("39 local PDF & image tools");
+
+    expect(isDocumentQuestion("summarize what this PDF is about", false)).toBe(true);
+    expect(isDocumentQuestion("remove pages 1-3", false)).toBe(false);
+
+    expect(extractChatReplyText('{"chat":"This PDF is a mock exam paper."}')).toBe(
+      "This PDF is a mock exam paper."
+    );
   });
 });
 

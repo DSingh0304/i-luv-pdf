@@ -235,6 +235,7 @@ export function buildReactSystemPrompt(
     '3. NEVER invent values the user did not state (e.g. pages:"odd"/"1" for "remove some pages", dpi:300 when not requested, or password:"foo" from another clause).',
     "4. Use ONLY exact option keys from the schema below.",
     "5. Respect Conversation History for follow-ups like 'keep it in pdf', 'skip word', or 'use password X'.",
+    '6. If the user is greeting, chatting, asking what you can do, or asking a question about the document (call read_page/search_pdf first if you need PDF text), reply with {"chat":"your helpful concise reply"} instead of forcing a tool edit.',
   ];
 
   if (hasPdf) {
