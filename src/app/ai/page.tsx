@@ -3,7 +3,6 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { ArrowLeft, Sparkles } from "lucide-react";
 import { AiMode } from "@/components/ai/AiMode";
-import { PrivacyBadge } from "@/components/ui/PrivacyBadge";
 
 export const metadata: Metadata = {
   title: "AI PDF Assistant: Chain & Edit PDFs in Plain English",
@@ -31,7 +30,6 @@ export default function AiPage() {
             <span>AI PDF Assistant</span>
           </span>
         </div>
-        <PrivacyBadge mode="client" />
       </div>
 
       <Suspense

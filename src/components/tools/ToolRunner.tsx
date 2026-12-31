@@ -24,7 +24,6 @@ import type {
 import { VisualToolEditor } from "../manual/visual/VisualToolEditor";
 import { AdSlot } from "../ui/AdSlot";
 import { FileDropzone, type DropzoneFileItem } from "../ui/FileDropzone";
-import { PrivacyBadge } from "../ui/PrivacyBadge";
 import { SupportBmcCard } from "../ui/SupportBmcCard";
 import { ToolCard } from "../ui/ToolCard";
 
@@ -356,7 +355,6 @@ export function ToolRunner({ tool }: { tool: PdfToolDefinition }) {
               {files.length} file{files.length === 1 ? "" : "s"} ·{" "}
               {formatBytes(totalSize)}
             </span>
-            <PrivacyBadge mode={tool.mode} />
           </div>
 
           <div className="flex items-center gap-2">

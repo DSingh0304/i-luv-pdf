@@ -475,6 +475,39 @@ describe("ReAct Orchestrator, Canonicalization, Reflexion & DAG Ordering", () =>
     const invalidKey = validateToolOptions("add-watermark", { wrongKey: "x" });
     expect(invalidKey.ok).toBe(false);
   });
+
+  it("resolves semantic clarification replies like 'prime numbers' and 'pages 2, 4-6' cleanly", () => {
+    const primeRes = resolveClarificationReply(
+      {
+        originalPrompt: "i want to remove some selective pages",
+        toolSlug: "remove-pages",
+        missingParam: "pages",
+        answer: "remove the numbers with the pages numbers as prime numbers",
+      },
+      23
+    );
+    expect(primeRes.kind).toBe("action");
+    if (primeRes.kind === "action") {
+      expect(primeRes.action.options).toEqual({
+        pages: "2,3,5,7,11,13,17,19,23",
+      });
+      expect(validateToolOptions("remove-pages", primeRes.action.options).ok).toBe(true);
+    }
+
+    const rangeRes = resolveClarificationReply(
+      {
+        originalPrompt: "remove pages",
+        toolSlug: "remove-pages",
+        missingParam: "pages",
+        answer: "please remove pages 2 and 4-6",
+      },
+      10
+    );
+    expect(rangeRes.kind).toBe("action");
+    if (rangeRes.kind === "action") {
+      expect(rangeRes.action.options).toEqual({ pages: "2,4-6" });
+    }
+  });
 });
 
 describe("BM25 ToolRAG Retrieval Benchmark across all 29 tools", () => {
