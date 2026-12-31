@@ -1,6 +1,7 @@
 "use client";
 
 import { HtmlToPdfEditor, ImagesToPdfEditor } from "./ImageAndHtmlEditors";
+import { ImageStudioEditor } from "./ImageStudioEditor";
 import { MergeCompareEditor } from "./MergeCompareEditor";
 import { PageCanvasEditor } from "./PageCanvasEditor";
 import { PageGridEditor } from "./PageGridEditor";
@@ -45,6 +46,9 @@ export function VisualToolEditor(props: VisualToolEditorProps) {
   }
   if (PAGE_CANVAS_TOOLS.has(slug)) {
     return <PageCanvasEditor {...props} />;
+  }
+  if (props.tool.category === "image") {
+    return <ImageStudioEditor {...props} />;
   }
   if (IMAGE_TOOLS.has(slug)) {
     return <ImagesToPdfEditor {...props} />;

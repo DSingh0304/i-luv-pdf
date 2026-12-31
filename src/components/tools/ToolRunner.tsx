@@ -44,6 +44,15 @@ const CHAIN_TARGETS = [
   { slug: "redact-pdf", label: "Redact PDF" },
 ];
 
+const IMAGE_CHAIN_TARGETS = [
+  { slug: "compress-image", label: "Compress Image" },
+  { slug: "resize-image", label: "Resize Image" },
+  { slug: "crop-image", label: "Crop Image" },
+  { slug: "image-converter", label: "Convert Format" },
+  { slug: "watermark-image", label: "Watermark" },
+  { slug: "jpg-to-pdf", label: "Image to PDF" },
+];
+
 export function ToolRunner({ tool }: { tool: PdfToolDefinition }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -248,32 +257,51 @@ export function ToolRunner({ tool }: { tool: PdfToolDefinition }) {
                 </a>
               </div>
 
+              {/* Image Output Preview */}
+              {result.mimeType.startsWith("image/") && (
+                <div className="flex justify-center rounded-2xl border border-line-1 bg-surface p-4">
+                  <img
+                    src={downloadUrl}
+                    alt={result.fileName}
+                    className="max-h-[300px] w-auto rounded-lg object-contain"
+                  />
+                </div>
+              )}
+
               {/* Chain with another tool or Open in AI */}
-              {result.mimeType === "application/pdf" && (
+              {(result.mimeType === "application/pdf" ||
+                result.mimeType.startsWith("image/")) && (
                 <div className="rounded-2xl border border-line-1 bg-surface p-4">
                   <div className="mb-2.5 text-xs font-bold uppercase tracking-wider text-ink-3">
                     Chain Output Without Re-Uploading
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {CHAIN_TARGETS.filter((c) => c.slug !== tool.slug).map((c) => (
+                    {(result.mimeType === "application/pdf"
+                      ? CHAIN_TARGETS
+                      : IMAGE_CHAIN_TARGETS
+                    )
+                      .filter((c) => c.slug !== tool.slug)
+                      .map((c) => (
+                        <button
+                          key={c.slug}
+                          type="button"
+                          onClick={() => void handleChainTo(`/tools/${c.slug}`)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-line-1 bg-subtle px-3 py-1.5 text-xs font-semibold text-ink-1 hover:border-line-2"
+                        >
+                          <span>{c.label}</span>
+                          <ArrowRight className="h-3 w-3 text-ink-3" />
+                        </button>
+                      ))}
+                    {result.mimeType === "application/pdf" && (
                       <button
-                        key={c.slug}
                         type="button"
-                        onClick={() => void handleChainTo(`/tools/${c.slug}`)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-line-1 bg-subtle px-3 py-1.5 text-xs font-semibold text-ink-1 hover:border-line-2"
+                        onClick={() => void handleChainTo("/ai")}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-brand/30 bg-brand-wash px-3 py-1.5 text-xs font-semibold text-brand"
                       >
-                        <span>{c.label}</span>
-                        <ArrowRight className="h-3 w-3 text-ink-3" />
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>Open in AI Assistant</span>
                       </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => void handleChainTo("/ai")}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-brand/30 bg-brand-wash px-3 py-1.5 text-xs font-semibold text-brand"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      <span>Open in AI Assistant</span>
-                    </button>
+                    )}
                   </div>
                 </div>
               )}
