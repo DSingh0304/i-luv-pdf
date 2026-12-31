@@ -49,6 +49,18 @@ import {
   removePages,
   splitPdf,
 } from "./organize";
+import {
+  blurRedactImage,
+  compressImages,
+  convertImages,
+  cropImage,
+  filterImages,
+  resizeImages,
+  rotateFlipImages,
+  stripImageMetadata,
+  svgToImages,
+  watermarkImages,
+} from "../image/processors";
 
 type ProcessorFn = (
   files: InputFilePayload[],
@@ -85,6 +97,16 @@ export const PROCESSOR_MAP: Record<string, ProcessorFn> = {
   "sign-pdf": signPdf,
   "redact-pdf": redactPdf,
   "compare-pdf": (files) => comparePdf(files),
+  "image-converter": convertImages,
+  "compress-image": compressImages,
+  "resize-image": resizeImages,
+  "crop-image": cropImage,
+  "rotate-flip-image": rotateFlipImages,
+  "watermark-image": watermarkImages,
+  "blur-redact-image": blurRedactImage,
+  "image-filters": filterImages,
+  "strip-image-metadata": stripImageMetadata,
+  "svg-to-image": svgToImages,
 };
 
 async function safeCountPdfPages(bytes: Uint8Array, mimeType: string): Promise<number> {
