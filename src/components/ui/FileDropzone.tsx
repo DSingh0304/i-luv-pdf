@@ -145,7 +145,7 @@ export function FileDropzone({
               color: atLimit ? "var(--brand-dot)" : "var(--text-secondary)",
             }}
           >
-            {files.length} / {maxFiles} PDFs
+            {files.length} / {maxFiles} {accept.includes("image") ? "files" : "PDFs"}
           </span>
         )}
       </div>

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { reflexionValidateActions } from "../ai/orchestrator";
 import { planActionsLocallyDetailed } from "../ai/planner";
 import { validateToolOptions } from "../ai/tool-specs";
 import { PROCESSOR_MAP, processTool } from "../pdf/processors";
@@ -137,5 +138,24 @@ describe("Image tools suite", () => {
     expect(ask.actions).toHaveLength(0);
     expect(ask.clarificationTool).toBe("watermark-image");
     expect(ask.clarificationParam).toBe("text");
+
+    const grounded = reflexionValidateActions(
+      plan.actions.map((a) => ({
+        toolSlug: a.toolSlug,
+        label: a.label,
+        reason: a.reason,
+        options: a.options,
+      })),
+      {
+        pageCount: 0,
+        fileCount: 1,
+        hasImages: true,
+        userPrompt: "Resize width 800px, make grayscale, and convert to webp",
+      },
+      "cfai"
+    );
+    expect(grounded.ok).toBe(true);
+    expect(grounded.clarification).toBeUndefined();
+    expect(grounded.validatedActions).toHaveLength(3);
   });
 });
