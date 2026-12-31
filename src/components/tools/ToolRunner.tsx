@@ -190,6 +190,11 @@ export function ToolRunner({ tool }: { tool: PdfToolDefinition }) {
           <FileDropzone
             accept={tool.acceptAttr}
             multiple={tool.multiple}
+            title={
+              tool.category === "image"
+                ? "Drop image files here"
+                : "Drop PDF files here"
+            }
             files={files}
             onAddFiles={(incoming) => {
               const items: DropzoneFileItem[] = incoming.map((f) => ({

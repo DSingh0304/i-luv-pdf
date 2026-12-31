@@ -400,7 +400,11 @@ export function AiMode() {
         role: "assistant",
         content:
           pdfs.length === 1
-            ? `Loaded "${pdfs[0].file.name}" (${pdfs[0].pageCount} page${pdfs[0].pageCount === 1 ? "" : "s"}). Tell me what you want to do with it — edits run privately in your browser.`
+            ? `Loaded "${pdfs[0].file.name}" (${
+                pdfs[0].payload.mimeType.startsWith("image/")
+                  ? formatBytes(pdfs[0].payload.bytes.length)
+                  : `${pdfs[0].pageCount} page${pdfs[0].pageCount === 1 ? "" : "s"}`
+              }). Tell me what you want to do with it — edits run privately in your browser.`
             : `Loaded ${pdfs.length} PDFs (${pdfs.map((p) => p.file.name).join(", ")}). Tell me how you'd like to merge, edit, compress, or convert them.`,
         timestamp: formatTime(new Date()),
       },

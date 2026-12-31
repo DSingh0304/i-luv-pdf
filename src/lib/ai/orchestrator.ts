@@ -882,6 +882,121 @@ export function checkParameterGrounding(
       return { grounded: true };
     }
 
+    case "image-converter": {
+      if (!/\b(convert|export|save|turn|to|webp|png|jpe?g|avif|bmp)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Which output image format would you like (WebP, PNG, JPG, AVIF, or BMP)?",
+          reason: "tool_choice: image-converter is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "compress-image": {
+      if (!/\b(compress|shrink|smaller|reduce|optimize|quality)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to compress this image?",
+          reason: "tool_choice: compress-image is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "resize-image": {
+      if (!/\b(resize|scale|width|height|dimensions?|px|%|\d+\s*[x×]\s*\d+)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "What dimensions (width/height) or percentage scale should I resize to?",
+          reason: "tool_choice: resize-image is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "crop-image": {
+      if (!/\b(crop|trim|cut)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to crop this image?",
+          reason: "tool_choice: crop-image is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "rotate-flip-image": {
+      if (!/\b(rotate|turn|flip|mirror|90|180|270)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "How would you like to rotate or flip this image?",
+          reason: "tool_choice: rotate-flip-image is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "watermark-image": {
+      if (!/\b(watermark|stamp|mark|label)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to add a watermark to this image?",
+          reason: "tool_choice: watermark-image is not grounded in prompt",
+        };
+      }
+      if (typeof opts.text === "string" && opts.text.trim()) {
+        if (!lower.includes(opts.text.trim().toLowerCase())) {
+          delete opts.text;
+        }
+      }
+      return { grounded: true };
+    }
+
+    case "blur-redact-image": {
+      if (!/\b(blur|pixelate|blackout|redact|mask|censor)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to blur, pixelate, or black out a region in this image?",
+          reason: "tool_choice: blur-redact-image is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "image-filters": {
+      if (!/\b(grayscale|greyscale|black\s+and\s+white|sepia|invert|brightness|contrast|saturation|filter|tone)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Which color or tone filter would you like to apply?",
+          reason: "tool_choice: image-filters is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "strip-image-metadata": {
+      if (!/\b(exif|metadata|strip|clean|privacy|remove\s+(?:exif|metadata))\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to strip EXIF/metadata from this image?",
+          reason: "tool_choice: strip-image-metadata is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "svg-to-image": {
+      if (!/\b(svg|raster|png|jpe?g|webp)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Which format should I rasterize this SVG to (PNG, JPG, or WebP)?",
+          reason: "tool_choice: svg-to-image is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
     default:
       // Default-DENY: any unrecognized tool slug must never silently pass grounding!
       return {

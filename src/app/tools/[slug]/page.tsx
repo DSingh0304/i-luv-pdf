@@ -23,8 +23,12 @@ export async function generateMetadata({
   const tool = getToolBySlug(slug);
   if (!tool) return { title: "Tool Not Found" };
 
+  const kindLabel =
+    tool.category === "image"
+      ? "Free Online Image Tool"
+      : "Free Online PDF Tool";
   return {
-    title: `${tool.name} — Free Online PDF Tool`,
+    title: `${tool.name} — ${kindLabel}`,
     description: tool.description,
   };
 }
