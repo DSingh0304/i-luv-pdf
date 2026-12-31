@@ -29,6 +29,7 @@ export interface OrchestrationContext {
 
 export type OrchestrationStatus =
   | "ready"
+  | "chat"
   | "needs_clarification"
   | "needs_confirmation"
   | "needs_inspection"
@@ -63,6 +64,7 @@ export interface OrchestrationResponse {
   source: string;
   model?: string;
   actions: PlannedToolAction[];
+  reply?: string;
   question?: string;
   clarification?: ClarificationSpec;
   confirmationReason?: string;
@@ -70,6 +72,82 @@ export interface OrchestrationResponse {
   retrievedTools: string[];
   inspectionRequests?: InspectionRequest[];
   dagReordered?: boolean;
+}
+
+const MUTATION_VERB_RE =
+  /\b(merge|combine|split|remove|delete|extract|keep|rotate|turn|flip|compress|shrink|resize|scale|crop|watermark|stamp|redact|blur|pixelate|blackout|protect|encrypt|unlock|decrypt|sign|repair|ocr|convert|export|strip|filter|grayscale|sepia|invert|add\s+page\s+numbers|number\s+pages)\b/i;
+
+export function isDocumentQuestion(prompt: string, hasImages?: boolean): boolean {
+  if (hasImages) return false;
+  if (MUTATION_VERB_RE.test(prompt)) return false;
+  return /\b(summarize|summary|what\s+is\s+(?:this|it)|about|explain|describe|tell\s+me|what\s+does|what(?:'s|s)\s+on|read\s+page|key\s+points?|topics?|questions?|contents?)\b/i.test(
+    prompt
+  );
+}
+
+export function extractChatReplyText(rawText: string): string | null {
+  const cleaned = stripThinking(rawText);
+  if (!cleaned) return null;
+  try {
+    const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+    if (typeof parsed?.chat === "string" && parsed.chat.trim()) {
+      return parsed.chat.trim();
+    }
+    if (typeof parsed?.reply === "string" && parsed.reply.trim()) {
+      return parsed.reply.trim();
+    }
+  } catch {
+    // Plain prose response
+  }
+  if (cleaned.startsWith("[") || cleaned.startsWith("{")) return null;
+  return cleaned;
+}
+
+export function buildConversationalReply(ctx: {
+  prompt: string;
+  pageCount: number;
+  fileCount: number;
+  hasImages?: boolean;
+  observations?: { tool: string; result: string }[];
+}): string | null {
+  const trimmed = ctx.prompt.trim();
+  const lower = trimmed.toLowerCase();
+
+  if (
+    /^(?:hi|hello|hey|yo|hiya|good\s+(?:morning|afternoon|evening)|howdy)(?:\s+(?:there|ai|assistant|bot|buddy|friend))?[!.?\s]*$/i.test(
+      trimmed
+    )
+  ) {
+    const fileNote = ctx.hasImages
+      ? `You have ${ctx.fileCount} image${ctx.fileCount === 1 ? "" : "s"} loaded.`
+      : `You have ${ctx.fileCount} PDF${ctx.fileCount === 1 ? "" : "s"} loaded (${ctx.pageCount} page${ctx.pageCount === 1 ? "" : "s"}).`;
+    return `Hi! ${fileNote} You can chat with me about your file, or tell me what edits you want (for example: "remove prime numbered pages", "compress balanced", "watermark with DRAFT", or "resize width 800px and convert to webp").`;
+  }
+
+  if (/^(?:thanks?|thank\s+you|thx|ty|awesome|great|nice|cool)[!.?\s]*$/i.test(trimmed)) {
+    return "You're welcome! Let me know if you want to make any other edits or ask anything else about your files.";
+  }
+
+  if (/\b(who\s+are\s+you|what\s+can\s+you\s+do|help|capabilities|what\s+tools|features)\b/i.test(lower) && !MUTATION_VERB_RE.test(lower)) {
+    return "I can chat about your uploaded PDFs and run 39 local PDF & image tools directly in your browser (merge, split, remove/extract/reorder pages, rotate, compress, watermark, redact, protect/unlock, convert to Word/Excel/PPT/JPG, resize, crop, blur, filters, and strip EXIF). Just tell me what you need in plain English.";
+  }
+
+  if (/\b(how\s+many\s+pages|page\s+count|number\s+of\s+pages)\b/i.test(lower) && !MUTATION_VERB_RE.test(lower)) {
+    return ctx.hasImages
+      ? `You currently have ${ctx.fileCount} image file${ctx.fileCount === 1 ? "" : "s"} loaded.`
+      : `The active PDF currently has ${ctx.pageCount} page${ctx.pageCount === 1 ? "" : "s"}.`;
+  }
+
+  if (ctx.observations && ctx.observations.length > 0 && isDocumentQuestion(trimmed, ctx.hasImages)) {
+    const obsText = ctx.observations
+      .map((o) => o.result)
+      .join("\n")
+      .slice(0, 1200)
+      .trim();
+    return `Here is what I found in your document:\n\n${obsText}`;
+  }
+
+  return null;
 }
 
 interface RawToolCall {
