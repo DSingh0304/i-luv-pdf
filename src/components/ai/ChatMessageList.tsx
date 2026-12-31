@@ -1,13 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   FileText,
+  Image as ImageIcon,
+  RotateCcw,
   Sparkles,
 } from "lucide-react";
 import { saveHandoffFiles } from "@/lib/cache/handoff-store";
@@ -59,9 +63,134 @@ export interface ChatMessage {
   timestamp: string;
   source?: string;
   isError?: boolean;
+  retryPrompt?: string;
+  followUps?: string[];
   attachments?: ChatAttachment[];
   confirmation?: PendingConfirmation;
   clarification?: PendingClarification;
+}
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((tok, i) => {
+    if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
+      return (
+        <strong key={i} className="font-semibold">
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (tok.startsWith("`") && tok.endsWith("`") && tok.length > 2) {
+      return (
+        <code
+          key={i}
+          className="rounded px-1 py-0.5 font-mono text-[12px]"
+          style={{
+            backgroundColor: "var(--bg-subtle)",
+            color: "var(--text-primary)",
+          }}
+        >
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={i}>{tok}</span>;
+  });
+}
+
+function RichMessageText({ content }: { content: string }) {
+  const lines = content.split("\n");
+  const blocks: ReactNode[] = [];
+  let listItems: string[] = [];
+  let orderedItems: string[] = [];
+
+  const flushLists = (keyPrefix: string) => {
+    if (listItems.length > 0) {
+      blocks.push(
+        <ul key={`${keyPrefix}-ul`} className="my-1 list-disc space-y-0.5 pl-5">
+          {listItems.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ul>
+      );
+      listItems = [];
+    }
+    if (orderedItems.length > 0) {
+      blocks.push(
+        <ol key={`${keyPrefix}-ol`} className="my-1 list-decimal space-y-0.5 pl-5">
+          {orderedItems.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ol>
+      );
+      orderedItems = [];
+    }
+  };
+
+  lines.forEach((rawLine, idx) => {
+    const trimmed = rawLine.trim();
+    const bulletMatch = trimmed.match(/^(?:[-*•])\s+(.+)$/);
+    const orderedMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+
+    if (bulletMatch) {
+      if (orderedItems.length > 0) flushLists(`pre-${idx}`);
+      listItems.push(bulletMatch[1]);
+      return;
+    }
+    if (orderedMatch) {
+      if (listItems.length > 0) flushLists(`pre-${idx}`);
+      orderedItems.push(orderedMatch[1]);
+      return;
+    }
+
+    flushLists(`ln-${idx}`);
+    if (!trimmed) {
+      blocks.push(<div key={`sp-${idx}`} className="h-1.5" />);
+      return;
+    }
+    blocks.push(
+      <p key={`p-${idx}`} className="leading-relaxed">
+        {renderInlineMarkdown(rawLine)}
+      </p>
+    );
+  });
+  flushLists("end");
+
+  return <div className="space-y-0.5 break-words">{blocks}</div>;
+}
+
+function CopyReplyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1400);
+    } catch {
+      // Clipboard blocked
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      aria-label="Copy response"
+      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10px] transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+      style={{ color: "var(--text-muted)" }}
+    >
+      {copied ? (
+        <>
+          <Check className="h-3 w-3" style={{ color: "var(--status-ok)" }} />
+          <span>Copied</span>
+        </>
+      ) : (
+        <>
+          <Copy className="h-3 w-3" />
+          <span>Copy</span>
+        </>
+      )}
+    </button>
+  );
 }
 
 interface ChatMessageListProps {
@@ -259,8 +388,17 @@ export function ChatMessageList({
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length, thinking]);
 
+  const hasActivePending = messages.some(
+    (m) =>
+      (m.clarification && !m.clarification.resolved) ||
+      (m.confirmation && !m.confirmation.resolved)
+  );
+  const lastAssistantMsg = [...messages]
+    .reverse()
+    .find((m) => m.role === "assistant");
+
   return (
-    <div className="flex-1 overflow-y-auto px-5 py-6 sm:px-8">
+    <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
       <div className="mx-auto max-w-4xl space-y-4">
         {messages.map((msg) => (
           <div
@@ -271,13 +409,13 @@ export function ChatMessageList({
           >
             {msg.role === "user" ? (
               <div
-                className="max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-sm leading-relaxed"
+                className="max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-sm leading-relaxed shadow-xs"
                 style={{
                   backgroundColor: "var(--accent)",
                   color: "var(--accent-fg)",
                 }}
               >
-                <p className="whitespace-pre-wrap">{msg.content}</p>
+                <p className="whitespace-pre-wrap break-words">{msg.content}</p>
               </div>
             ) : (
               <div
@@ -310,16 +448,34 @@ export function ChatMessageList({
                       <Sparkles className="h-3 w-3" />
                     )}
                   </span>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <p className="whitespace-pre-wrap">{msg.content}</p>
-                    {msg.source && (
-                      <span
-                        className="inline-block font-mono text-[10px]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        via {msg.source} · {msg.timestamp}
-                      </span>
-                    )}
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <RichMessageText content={msg.content} />
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {msg.source && (
+                        <span
+                          className="font-mono text-[10px]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {msg.source} · {msg.timestamp}
+                        </span>
+                      )}
+                      {!msg.isError && <CopyReplyButton text={msg.content} />}
+                      {msg.isError && msg.retryPrompt && (
+                        <button
+                          type="button"
+                          disabled={thinking}
+                          onClick={() => onPickSuggestion(msg.retryPrompt!)}
+                          className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold transition-opacity hover:opacity-85 disabled:opacity-40"
+                          style={{
+                            borderColor: "var(--status-err-border)",
+                            color: "var(--status-err)",
+                          }}
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          <span>Retry</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -468,16 +624,29 @@ export function ChatMessageList({
                         }}
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <span
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
-                            style={{
-                              backgroundColor: "var(--status-ok-bg)",
-                              borderColor: "var(--status-ok-border)",
-                              color: "var(--status-ok)",
-                            }}
-                          >
-                            <FileText className="h-4 w-4" />
-                          </span>
+                          {att.mimeType.startsWith("image/") ? (
+                            <img
+                              src={att.downloadUrl}
+                              alt={att.fileName}
+                              className="h-11 w-11 shrink-0 rounded-lg border object-cover"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            />
+                          ) : (
+                            <span
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
+                              style={{
+                                backgroundColor: "var(--status-ok-bg)",
+                                borderColor: "var(--status-ok-border)",
+                                color: "var(--status-ok)",
+                              }}
+                            >
+                              {att.mimeType.startsWith("image/") ? (
+                                <ImageIcon className="h-4 w-4" />
+                              ) : (
+                                <FileText className="h-4 w-4" />
+                              )}
+                            </span>
+                          )}
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span className="truncate text-xs font-semibold">
@@ -577,25 +746,33 @@ export function ChatMessageList({
           </div>
         )}
 
-        {messages.length <= 1 && !thinking && suggestions.length > 0 && (
-          <div className="anim-fade-up flex flex-wrap gap-1.5 pt-2">
-            {suggestions.map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => onPickSuggestion(s)}
-                className="rounded-full border px-3 py-1.5 text-xs transition-all hover:-translate-y-0.5 active:translate-y-0"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
-        )}
+        {!thinking &&
+          !hasActivePending &&
+          (messages.length <= 1
+            ? suggestions
+            : lastAssistantMsg?.followUps ?? []
+          ).length > 0 && (
+            <div className="anim-fade-up flex flex-wrap gap-1.5 pt-2">
+              {(messages.length <= 1
+                ? suggestions
+                : lastAssistantMsg?.followUps ?? []
+              ).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => onPickSuggestion(s)}
+                  className="rounded-full border px-3 py-1.5 text-xs font-medium transition-all hover:-translate-y-0.5 hover:border-[var(--text-primary)] active:translate-y-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          )}
 
         <div ref={endRef} />
       </div>

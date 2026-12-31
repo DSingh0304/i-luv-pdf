@@ -87,7 +87,7 @@ export function ChatToolEditorCard({
     if (a.toolSlug === "protect-pdf") {
       return !String(a.options.password ?? "").trim();
     }
-    if (a.toolSlug === "add-watermark") {
+    if (a.toolSlug === "add-watermark" || a.toolSlug === "watermark-image") {
       return !String(a.options.text ?? "").trim() && !a.options.imageDataUrl;
     }
     if (a.toolSlug === "remove-pages" || a.toolSlug === "extract-pages") {
