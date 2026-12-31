@@ -25,8 +25,8 @@ export const metadata: Metadata = {
   },
   description:
     "29 free PDF tools and an AI PDF Assistant running privately in your browser on Cloudflare Serverless.",
-  authors: [{ name: "Deep Shekhar Singh" }],
-  creator: "Deep Shekhar Singh",
+  authors: [{ name: "Yuvraj & Deep" }],
+  creator: "Yuvraj & Deep",
 };
 
 export const viewport: Viewport = {

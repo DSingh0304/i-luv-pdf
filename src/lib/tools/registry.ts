@@ -1134,7 +1134,7 @@ export const TOOL_CATALOG: PdfToolDefinition[] = [
         key: "text",
         label: "Watermark Text",
         type: "text",
-        defaultValue: "© Deep Shekhar Singh",
+        defaultValue: "© Yuvraj & Deep",
       },
       {
         key: "position",

@@ -36,7 +36,7 @@ export default function AboutPage() {
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-ink-2">
             I-Luv-PDF, created and maintained by{" "}
-            <strong className="font-semibold text-ink-1">Deep Shekhar Singh</strong>,
+            <strong className="font-semibold text-ink-1">Yuvraj &amp; Deep</strong>,
             combines an AI natural-language PDF assistant with 29 visual manual PDF
             tools—running privately in your browser on Cloudflare Workers.
           </p>

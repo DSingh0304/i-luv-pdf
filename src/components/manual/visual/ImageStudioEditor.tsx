@@ -181,7 +181,7 @@ export function ImageStudioEditor({
                         : "center",
                   }}
                 >
-                  {String(options.text ?? "© Deep Shekhar Singh")}
+                  {String(options.text ?? "© Yuvraj & Deep")}
                 </div>
               )}
             </div>

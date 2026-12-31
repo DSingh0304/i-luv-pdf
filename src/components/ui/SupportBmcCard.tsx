@@ -30,7 +30,7 @@ export function SupportBmcCard({
           </div>
           <p className="text-xs leading-relaxed text-ink-2">
             No paywalls, no watermarks, no file tracking. Maintained by{" "}
-            <strong className="font-semibold text-ink-1">Deep Shekhar Singh</strong>.
+            <strong className="font-semibold text-ink-1">Yuvraj &amp; Deep</strong>.
             If this saved you time, consider buying a coffee to cover Cloudflare
             &amp; domain costs.
           </p>
@@ -43,7 +43,7 @@ export function SupportBmcCard({
           className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl bg-bmc px-4 py-2 text-xs font-bold text-[#0F172A] shadow-xs transition-transform hover:-translate-y-0.5"
         >
           <Coffee className="h-4 w-4" />
-          <span>Buy Deep Shekhar Singh a Coffee</span>
+          <span>Buy Yuvraj &amp; Deep a Coffee</span>
           <ExternalLink className="h-3 w-3 opacity-70" />
         </a>
       </div>
