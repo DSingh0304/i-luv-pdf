@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { planActionsLocallyDetailed } from "../ai/planner";
 import { validateToolOptions } from "../ai/tool-specs";
 import { PROCESSOR_MAP, processTool } from "../pdf/processors";
 import { TOOL_CATALOG } from "../tools/registry";
@@ -109,5 +110,32 @@ describe("Image tools suite", () => {
         { targetFormat: "webp", quality: 85 }
       )
     ).rejects.toThrow(PdfToolError);
+  });
+
+  it("plans multi-step image workflows and asks clarification for missing image watermark text", () => {
+    const plan = planActionsLocallyDetailed({
+      prompt: "Resize width 800px, make grayscale, and convert to webp",
+      pageCount: 0,
+      fileCount: 1,
+      hasImages: true,
+    });
+    expect(plan.actions.map((a) => a.toolSlug)).toEqual([
+      "image-converter",
+      "resize-image",
+      "image-filters",
+    ]);
+    for (const action of plan.actions) {
+      expect(validateToolOptions(action.toolSlug, action.options).ok).toBe(true);
+    }
+
+    const ask = planActionsLocallyDetailed({
+      prompt: "watermark image",
+      pageCount: 0,
+      fileCount: 1,
+      hasImages: true,
+    });
+    expect(ask.actions).toHaveLength(0);
+    expect(ask.clarificationTool).toBe("watermark-image");
+    expect(ask.clarificationParam).toBe("text");
   });
 });

@@ -85,8 +85,11 @@ export async function replayFromOriginal(
       inputArtifactIds,
       outputArtifactId: nextArtifactId,
     });
-    // Only advance the active PDF pointer when the step produced a PDF!
-    if (lastOutput.mimeType === "application/pdf") {
+    // Advance the active document/image pointer when the step produced a PDF or image!
+    if (
+      lastOutput.mimeType === "application/pdf" ||
+      lastOutput.mimeType.startsWith("image/")
+    ) {
       currentArtifactId = nextArtifactId;
       currentInputs = [
         {

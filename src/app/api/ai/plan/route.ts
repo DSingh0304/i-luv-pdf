@@ -653,7 +653,7 @@ export async function POST(req: Request) {
   }
 
   // 5. Deterministic zero-cost fallback with strict parameter fidelity & clarification checks
-  const local = planActionsLocallyDetailed({ prompt, pageCount, fileCount });
+  const local = planActionsLocallyDetailed({ prompt, pageCount, fileCount, hasImages });
   if (local.clarification) {
     const response: OrchestrationResponse = {
       status: "needs_clarification",

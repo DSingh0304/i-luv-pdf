@@ -67,6 +67,65 @@ function makeId(prefix: string): string {
 }
 
 const MAX_PROMPT_CHARS = 400;
+const AI_ACCEPT_ATTR =
+  ".pdf,application/pdf,image/png,image/jpeg,image/webp,image/avif,image/bmp,image/gif,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.bmp,.gif,.svg";
+
+function isSupportedImageFile(file: File): boolean {
+  if (file.type.startsWith("image/")) return true;
+  return /\.(png|jpe?g|webp|avif|bmp|gif|svg)$/i.test(file.name);
+}
+
+function inferImageMime(file: File): string {
+  if (file.type) return file.type;
+  const ext = file.name.split(".").pop()?.toLowerCase();
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  if (ext === "webp") return "image/webp";
+  if (ext === "avif") return "image/avif";
+  if (ext === "bmp") return "image/bmp";
+  if (ext === "gif") return "image/gif";
+  if (ext === "svg") return "image/svg+xml";
+  return "image/png";
+}
+
+async function loadAcceptedFile(
+  file: File
+): Promise<{ ok: true; item: LoadedPdf } | { ok: false; error: string }> {
+  if (isSupportedImageFile(file)) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length === 0) {
+      return { ok: false, error: `Image "${file.name}" is empty.` };
+    }
+    return {
+      ok: true,
+      item: {
+        id: makeId("img"),
+        file,
+        payload: {
+          name: file.name,
+          mimeType: inferImageMime(file),
+          bytes,
+        },
+        pageCount: 0,
+      },
+    };
+  }
+  const check = await readAndValidatePdf(file);
+  if (!check.ok) return { ok: false, error: check.error };
+  const pageCount = await countPdfPages(check.bytes);
+  return {
+    ok: true,
+    item: {
+      id: makeId("pdf"),
+      file,
+      payload: {
+        name: file.name,
+        mimeType: file.type || "application/pdf",
+        bytes: check.bytes,
+      },
+      pageCount,
+    },
+  };
+}
 
 function formatResetTimeDisplay(resetIso: string): string {
   const date = new Date(resetIso);
@@ -115,19 +174,8 @@ export function AiMode() {
       );
       const accepted: LoadedPdf[] = [];
       for (const file of incomingFiles.slice(0, MAX_AI_PDFS)) {
-        const check = await readAndValidatePdf(file);
-        if (!check.ok) continue;
-        const pageCount = await countPdfPages(check.bytes);
-        accepted.push({
-          id: makeId("pdf"),
-          file,
-          payload: {
-            name: file.name,
-            mimeType: file.type || "application/pdf",
-            bytes: check.bytes,
-          },
-          pageCount,
-        });
+        const res = await loadAcceptedFile(file);
+        if (res.ok) accepted.push(res.item);
       }
       if (!cancelled && accepted.length > 0) {
         setPdfs(accepted);
@@ -195,7 +243,21 @@ export function AiMode() {
     [pdfs]
   );
 
+  const hasImages = useMemo(
+    () => pdfs.some((p) => p.payload.mimeType.startsWith("image/")),
+    [pdfs]
+  );
+
   const suggestions = useMemo(() => {
+    if (hasImages) {
+      return [
+        "Convert to WebP",
+        "Compress quality 75",
+        "Resize width 1200px",
+        "Strip EXIF metadata",
+        "Convert to PDF",
+      ];
+    }
     if (pdfs.length >= 2) {
       return [
         "Merge all PDFs and compress balanced",
@@ -210,7 +272,7 @@ export function AiMode() {
       "Rotate 90 degrees and add page numbers",
       'Add watermark "CONFIDENTIAL"',
     ];
-  }, [pdfs.length]);
+  }, [hasImages, pdfs.length]);
 
   const handleAddFiles = async (incoming: File[]) => {
     setUploadError(null);
@@ -235,22 +297,12 @@ export function AiMode() {
     const accepted: LoadedPdf[] = [];
 
     for (const file of candidateFiles) {
-      const check = await readAndValidatePdf(file);
-      if (!check.ok) {
-        errors.push(check.error);
+      const res = await loadAcceptedFile(file);
+      if (!res.ok) {
+        errors.push(res.error);
         continue;
       }
-      const pageCount = await countPdfPages(check.bytes);
-      accepted.push({
-        id: makeId("pdf"),
-        file,
-        payload: {
-          name: file.name,
-          mimeType: file.type || "application/pdf",
-          bytes: check.bytes,
-        },
-        pageCount,
-      });
+      accepted.push(res.item);
     }
 
     setValidating(false);
@@ -424,9 +476,11 @@ export function AiMode() {
         );
 
         // Keep side-output exports (.docx/.xlsx/.pptx/.zip) as downloadable attachments
-        // without overwriting the active PDF bytes for subsequent PDF steps!
-        const isPdfOut = out.mimeType === "application/pdf";
-        if (isPdfOut) {
+        // without overwriting the active document/image bytes for subsequent steps!
+        const isChainableOut =
+          out.mimeType === "application/pdf" ||
+          out.mimeType.startsWith("image/");
+        if (isChainableOut) {
           lastPdfOut = out;
           currentArtifactId = outputArtifactId;
           workingInputs = [
@@ -434,7 +488,8 @@ export function AiMode() {
           ];
         }
 
-        const outPages = isPdfOut ? await countPdfPages(out.bytes) : 0;
+        const outPages =
+          out.mimeType === "application/pdf" ? await countPdfPages(out.bytes) : 0;
         const dlUrl = trackUrl(out.bytes, out.mimeType);
         attachments.push({
           fileName: out.fileName,
@@ -635,6 +690,7 @@ export function AiMode() {
         prompt: text,
         pageCount: currentPageCount,
         fileCount: pdfs.length,
+        hasImages,
         confirmed: options?.confirmed ?? false,
         observations: options?.observations,
         clarificationReply: options?.clarificationReply,
@@ -1128,22 +1184,22 @@ export function AiMode() {
         >
           <div className="mb-6 space-y-1.5 text-center">
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
-              Upload up to 5 PDFs
+              Upload up to 5 PDFs or Images
             </h1>
             <p className="text-xs sm:text-sm" style={{ color: "var(--text-muted)" }}>
-              Processed privately in your browser. Start as soon as one PDF is added.
+              Processed privately in your browser. Start as soon as one file is added.
             </p>
           </div>
 
           <FileDropzone
-            accept=".pdf,application/pdf"
+            accept={AI_ACCEPT_ATTR}
             multiple
             maxFiles={MAX_AI_PDFS}
             files={dropzoneItems}
             onAddFiles={handleAddFiles}
             onRemoveFile={handleRemovePdf}
-            title="Drop PDFs here to begin"
-            subtitle="Up to 5 .pdf files · Click or drag & drop"
+            title="Drop PDFs or images here to begin"
+            subtitle="Up to 5 .pdf, .png, .jpg, .webp, .avif, .bmp, .svg files"
             error={uploadError}
             onError={setUploadError}
             disabled={validating}
