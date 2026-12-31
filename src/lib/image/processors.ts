@@ -588,7 +588,7 @@ export async function watermarkImages(
   options: Record<string, unknown>
 ): Promise<PdfProcessOutput> {
   if (files.length === 0) throw new PdfToolError("IMAGE_ERROR", "Select at least one image.");
-  const text = String(options.text ?? "© Deep Shekhar Singh").trim() || "WATERMARK";
+  const text = String(options.text ?? "© Yuvraj & Deep").trim() || "WATERMARK";
   const position = String(options.position ?? "bottom-right");
   const opacity = Math.max(0.05, Math.min(1, Number(options.opacity ?? 0.45)));
   const fontSize = Math.max(10, Math.min(200, Number(options.fontSize ?? 32)));

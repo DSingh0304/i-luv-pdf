@@ -65,7 +65,7 @@ export default function SupportPage() {
             Keep I-Luv-PDF Fast, Private &amp; 100% Free
           </h1>
           <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-ink-2">
-            Built by <strong className="font-semibold text-ink-1">Deep Shekhar Singh</strong>.
+            Built by <strong className="font-semibold text-ink-1">Yuvraj &amp; Deep</strong>.
             Every PDF merge, split, compress, redact, and AI edit runs privately in
             your browser. No account required, no watermarks added, and no daily
             paywalls.
@@ -79,7 +79,7 @@ export default function SupportPage() {
               className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-bmc px-5 py-2.5 text-sm font-bold text-[#0F172A] shadow-xs transition-transform hover:-translate-y-0.5"
             >
               <Coffee className="h-4 w-4" />
-              <span>Buy Deep Shekhar Singh a Coffee</span>
+              <span>Buy Yuvraj &amp; Deep a Coffee</span>
               <ExternalLink className="h-3.5 w-3.5 opacity-70" />
             </a>
 
