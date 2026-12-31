@@ -30,6 +30,15 @@ export async function generateMetadata({
   return {
     title: `${tool.name} (${kindLabel})`,
     description: tool.description,
+    alternates: {
+      canonical: `/tools/${tool.slug}`,
+    },
+    openGraph: {
+      title: `${tool.name} (${kindLabel})`,
+      description: tool.description,
+      url: `/tools/${tool.slug}`,
+      type: "website",
+    },
   };
 }
 
@@ -42,15 +51,53 @@ export default async function ToolPage({
   const tool = getToolBySlug(slug);
   if (!tool) notFound();
 
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    name: `I-Luv-PDF ${tool.name}`,
-    applicationCategory: "UtilitiesApplication",
-    operatingSystem: "Any",
-    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-    description: tool.description,
-  };
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://pdfs.ysinghc.in";
+  const jsonLd: Record<string, unknown>[] = [
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      name: `I-Luv-PDF ${tool.name}`,
+      url: `${siteUrl}/tools/${tool.slug}`,
+      applicationCategory: "UtilitiesApplication",
+      operatingSystem: "Any",
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+      description: tool.description,
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: siteUrl },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: CATEGORY_LABELS[tool.category],
+          item: `${siteUrl}/`,
+        },
+        {
+          "@type": "ListItem",
+          position: 3,
+          name: tool.name,
+          item: `${siteUrl}/tools/${tool.slug}`,
+        },
+      ],
+    },
+  ];
+
+  if (tool.faq.length > 0) {
+    jsonLd.push({
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: tool.faq.map((item) => ({
+        "@type": "Question",
+        name: item.q,
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: item.a,
+        },
+      })),
+    });
+  }
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
