@@ -23,14 +23,15 @@ import {
   extractJsonActions,
   extractModelText,
   isKeepAsPdfCorrection,
+  redactOptionsForLog,
   reflexionValidateActions,
   resolveClarificationReply,
   stripExportStepsFromPrompt,
   type OrchestrationResponse,
 } from "@/lib/ai/orchestrator";
 import { planActionsLocallyDetailed } from "@/lib/ai/planner";
-import { buildReactSystemPrompt, TOOL_RETRIEVER } from "@/lib/ai/retriever";
-import { orderActionsByDependencies } from "@/lib/ai/tool-specs";
+import { buildFullCatalogSystemPrompt, TOOL_RETRIEVER } from "@/lib/ai/retriever";
+import { AI_TOOL_SPECS, orderActionsByDependencies } from "@/lib/ai/tool-specs";
 
 const DEFAULT_WORKERS_AI_MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
 const MAX_REACT_TURNS = 3;
@@ -57,6 +58,7 @@ const PlanRequestSchema = z.object({
   pageCount: z.number().int().min(0).max(AI_LIMITS.maxPageCount).default(0),
   fileCount: z.number().int().min(0).max(AI_LIMITS.maxFileCount).default(1),
   confirmed: z.boolean().optional().default(false),
+  autoApply: z.boolean().optional().default(false),
   hasImages: z.boolean().optional().default(false),
   officeExts: z.array(z.string().max(12)).max(10).optional(),
   observations: z.array(ObservationSchema).max(6).optional(),
@@ -99,7 +101,8 @@ function finalizePlan(
   retrievedTools: string[],
   dagReordered: boolean,
   confirmed: boolean,
-  model?: string
+  model?: string,
+  autoApply = false
 ): OrchestrationResponse {
   if (actions.length === 0) {
     return {
@@ -119,6 +122,23 @@ function finalizePlan(
       model,
       actions,
       confirmationReason: gate.reason,
+      retrievedTools,
+      dagReordered,
+    };
+  }
+
+  // Default plan-before-execute (matches src-working auto_apply=False):
+  // let the user preview and customize every AI plan in the inline studio before running.
+  if (!confirmed && !autoApply) {
+    return {
+      status: "needs_confirmation",
+      source,
+      model,
+      actions,
+      confirmationReason:
+        actions.length > 1
+          ? `Review and customize this ${actions.length}-step plan below before running.`
+          : `Review and customize "${actions[0].label}" below before running.`,
       retrievedTools,
       dagReordered,
     };
@@ -157,6 +177,7 @@ export async function POST(req: Request) {
     pageCount,
     fileCount,
     confirmed,
+    autoApply,
     hasImages,
     officeExts,
     observations,
@@ -202,7 +223,9 @@ export async function POST(req: Request) {
           "clarification-binding",
           [bound.action.toolSlug],
           validation.dagReordered,
-          confirmed
+          confirmed,
+          undefined,
+          autoApply
         )
       );
     }
@@ -228,15 +251,17 @@ export async function POST(req: Request) {
     }
   }
 
-  // 3. Hybrid BM25 + Clause-Splitting ToolRAG (ported from src-working)
-  const retrievedSpecs = TOOL_RETRIEVER.retrieve(prompt, {
+  // 3. Full-catalog compact prompt (0% retrieval miss rate across all 29 tools!)
+  // BM25 (stopword-filtered) still runs for telemetry ranking & search_tools.
+  const rankedSpecs = TOOL_RETRIEVER.retrieve(prompt, {
     topK: 6,
     fileCount,
     hasImages,
     officeExts,
   });
-  const retrievedNames = retrievedSpecs.map((t) => t.name);
-  const systemPrompt = buildReactSystemPrompt(retrievedSpecs, pageCount > 0);
+  const retrievedNames = rankedSpecs.map((t) => t.name);
+  const catalogToolNames = AI_TOOL_SPECS.map((t) => t.name);
+  const systemPrompt = buildFullCatalogSystemPrompt(pageCount > 0);
 
   const userParts = [
     `PDF pages: ${pageCount}, uploaded files: ${fileCount}.`,
@@ -508,7 +533,12 @@ export async function POST(req: Request) {
             model: cfModelName,
             status: "needs_clarification",
             promptLength: prompt.length,
-            rawTools: canon.actionCalls.map((a) => a.toolSlug),
+            catalogSize: catalogToolNames.length,
+            rankedTop: retrievedNames,
+            rawCalls: canon.actionCalls.map((a) => ({
+              tool: a.toolSlug,
+              options: redactOptionsForLog(a.options),
+            })),
             clarificationTool: validation.clarificationTool,
             clarificationParam: validation.clarificationParam,
             groundingRejection: validation.groundingRejection ?? null,
@@ -549,7 +579,11 @@ export async function POST(req: Request) {
             model: cfModelName,
             status: "validation_error",
             promptLength: prompt.length,
-            rawTools: canon.actionCalls.map((a) => a.toolSlug),
+            rankedTop: retrievedNames,
+            rawCalls: canon.actionCalls.map((a) => ({
+              tool: a.toolSlug,
+              options: redactOptionsForLog(a.options),
+            })),
             errors: validation.errors,
           })
         );
@@ -570,7 +604,8 @@ export async function POST(req: Request) {
         retrievedNames,
         validation.dagReordered,
         confirmed,
-        cfModelName
+        cfModelName,
+        autoApply
       );
       console.log(
         JSON.stringify({
@@ -579,7 +614,12 @@ export async function POST(req: Request) {
           model: cfModelName,
           status: finalResponse.status,
           promptLength: prompt.length,
-          finalTools: finalResponse.actions.map((a) => a.toolSlug),
+          catalogSize: catalogToolNames.length,
+          rankedTop: retrievedNames,
+          finalCalls: finalResponse.actions.map((a) => ({
+            tool: a.toolSlug,
+            options: redactOptionsForLog(a.options),
+          })),
           dagReordered: finalResponse.dagReordered ?? false,
         })
       );
@@ -639,7 +679,7 @@ export async function POST(req: Request) {
       reason: a.reason,
       options: a.options,
     })),
-    { pageCount, fileCount, hasImages },
+    { pageCount, fileCount, hasImages, userPrompt: prompt },
     "local"
   );
 
@@ -677,7 +717,9 @@ export async function POST(req: Request) {
       "local-planner",
       retrievedNames,
       reordered || validated.dagReordered,
-      confirmed
+      confirmed,
+      undefined,
+      autoApply
     )
   );
 }

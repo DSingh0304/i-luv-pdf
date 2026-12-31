@@ -10,13 +10,14 @@ import {
   extractJsonActions,
   isKeepAsPdfCorrection,
   isPasswordGroundedInPrompt,
+  redactOptionsForLog,
   reflexionValidateActions,
   resolveClarificationReply,
   stripExportStepsFromPrompt,
   stripThinking,
 } from "./orchestrator";
 import { extractWatermarkText, planActionsLocallyDetailed } from "./planner";
-import { TOOL_RETRIEVER } from "./retriever";
+import { buildFullCatalogSystemPrompt, TOOL_RETRIEVER } from "./retriever";
 import {
   orderActionsByDependencies,
   TOOL_OPTION_SCHEMAS,
@@ -635,5 +636,65 @@ describe("BM25 ToolRAG Retrieval Benchmark across all 29 tools", () => {
     );
     expect(res.ok).toBe(true);
     expect(res.validatedActions).toEqual([]);
+  });
+
+  it("never lets stopwords like 'as' route 'mark this as government' to pdf-to-jpg", () => {
+    const specs = TOOL_RETRIEVER.retrieve("mark this as government", {
+      topK: 6,
+      fileCount: 1,
+    });
+    const names = specs.map((s) => s.name);
+    expect(names[0]).toBe("add-watermark");
+    expect(names).not.toContain("pdf-to-jpg");
+
+    // Full catalog prompt includes all 29 tools (0% retrieval hiding)
+    const fullPrompt = buildFullCatalogSystemPrompt(true);
+    for (const tool of TOOL_CATALOG) {
+      expect(fullPrompt).toContain(tool.slug);
+    }
+
+    // Default-DENY tool grounding blocks pdf-to-jpg on "mark this as government"
+    const blocked = reflexionValidateActions(
+      [{ toolSlug: "pdf-to-jpg", options: { dpi: 300, format: "jpeg" } }],
+      { pageCount: 1, fileCount: 1, userPrompt: "mark this as government" },
+      "cfai"
+    );
+    expect(blocked.ok).toBe(false);
+    expect(blocked.groundingRejection).toContain("pdf-to-jpg");
+
+    // Drops hallucinated dpi: 300 when user only asked for jpeg
+    const jpgOpts: Record<string, unknown> = { dpi: 300, format: "jpeg" };
+    const jpgOk = checkParameterGrounding("pdf-to-jpg", jpgOpts, "export this as jpeg", 1);
+    expect(jpgOk.grounded).toBe(true);
+    expect(jpgOpts.dpi).toBe("150");
+
+    // Default-DENY blocks other ungrounded tool choices
+    expect(checkParameterGrounding("pdf-to-word", {}, "mark this as government", 1).grounded).toBe(false);
+    expect(checkParameterGrounding("compress-pdf", {}, "mark this as government", 1).grounded).toBe(false);
+    expect(checkParameterGrounding("ocr-pdf", {}, "mark this as government", 1).grounded).toBe(false);
+    expect(checkParameterGrounding("repair-pdf", {}, "mark this as government", 1).grounded).toBe(false);
+    expect(checkParameterGrounding("merge-pdf", {}, "mark this as government", 2).grounded).toBe(false);
+    expect(checkParameterGrounding("rotate-pdf", { angle: "90" }, "mark this as government", 1).grounded).toBe(false);
+    expect(checkParameterGrounding("unknown-future-tool", {}, "anything", 1).grounded).toBe(false);
+
+    // Local fallback maps "mark this as government" to verbatim watermark
+    const local = planActionsLocallyDetailed({
+      prompt: "mark this as government",
+      pageCount: 1,
+      fileCount: 1,
+    });
+    expect(local.actions).toHaveLength(1);
+    expect(local.actions[0].toolSlug).toBe("add-watermark");
+    expect(local.actions[0].options.text).toBe("government");
+
+    // Log redaction hides passwords and image data URLs
+    const redacted = redactOptionsForLog({
+      password: "super-secret-value",
+      imageDataUrl: "data:image/png;base64,AAAA",
+      text: "government",
+    });
+    expect(redacted.password).toBe("[REDACTED:18]");
+    expect(redacted.imageDataUrl).toBe("[DATA_URL:26]");
+    expect(redacted.text).toBe("government");
   });
 });

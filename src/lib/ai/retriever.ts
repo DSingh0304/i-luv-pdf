@@ -1,7 +1,25 @@
 import { AI_TOOL_SPECS, TOOL_SPEC_BY_NAME, type AiToolSpec } from "./tool-specs";
 
+/**
+ * Common English function words excluded from BM25 matching so prepositions
+ * like "as" or "this" can never rank an unrelated tool (e.g. "mark this as
+ * government" matching pdf-to-jpg solely on "as").
+ */
+const STOPWORDS = new Set([
+  "a", "an", "the", "as", "at", "by", "for", "from", "in", "into", "is", "it",
+  "of", "on", "or", "to", "up", "and", "but", "not", "no", "be", "am", "are",
+  "was", "were", "been", "this", "that", "these", "those", "my", "me", "i",
+  "we", "you", "your", "our", "all", "some", "any", "can", "could", "would",
+  "should", "will", "just", "also", "then", "than", "with", "without", "do",
+  "does", "did", "please", "hey", "hi", "hello", "want", "need", "help", "pdf",
+  "pdfs", "file", "files", "doc", "docs", "document", "documents", "make",
+  "get", "set", "put", "using", "use", "like", "very", "really", "please",
+]);
+
 function tokenize(text: string): string[] {
-  return text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const raw = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const filtered = raw.filter((tok) => tok.length >= 2 && !STOPWORDS.has(tok));
+  return filtered.length > 0 ? filtered : [];
 }
 
 function toolDocText(spec: AiToolSpec): string {
@@ -200,8 +218,9 @@ export class Bm25ToolRetriever {
 export const TOOL_RETRIEVER = new Bm25ToolRetriever();
 
 /**
- * Compact ReAct system prompt exposing Top-K retrieved PDF tools with EXACT schemas
- * and strict parameter-fidelity instructions.
+ * Compact ReAct system prompt exposing ALL 29 PDF tools with exact schemas so
+ * lexical retrieval misses can NEVER hide the right tool from the model.
+ * Total prompt overhead is ~550 tokens (tiny vs Workers AI context limits).
  */
 export function buildReactSystemPrompt(
   tools: AiToolSpec[],
@@ -211,30 +230,33 @@ export function buildReactSystemPrompt(
     "PDF ReAct orchestration agent. Output ONLY a compact JSON array of tool calls (no markdown, no prose).",
     'Format: [{"toolSlug":"...","options":{...}}]',
     "RULES:",
-    "1. Include ALL requested actions in the prompt. Pass exact user-supplied values verbatim (watermark text, passwords, page ranges, terms, findText/replaceText). NEVER substitute CONFIDENTIAL/DRAFT unless requested.",
-    '2. NEVER invent values the user did not state (e.g. pages:"odd"/"1" for "remove some pages", text:"CONFIDENTIAL" for "watermark it", or password:"foo" from another clause). If a required value is missing, output: [{"clarify":"Concise question asking for the missing value"}]',
-    "3. Use ONLY exact option keys from the schema below.",
-    "4. Respect Conversation History for follow-ups like 'keep it in pdf', 'skip word', or 'use password X'.",
+    "1. Choose ONLY tools clearly requested by the user. If the request does not match any tool or is ambiguous, output: [{\"clarify\":\"Concise clarifying question\"}]",
+    "2. Include ALL requested actions in the prompt. Pass exact user-supplied values verbatim (watermark text, passwords, page ranges, terms, findText/replaceText). NEVER substitute CONFIDENTIAL/DRAFT unless requested.",
+    '3. NEVER invent values the user did not state (e.g. pages:"odd"/"1" for "remove some pages", dpi:300 when not requested, or password:"foo" from another clause).',
+    "4. Use ONLY exact option keys from the schema below.",
+    "5. Respect Conversation History for follow-ups like 'keep it in pdf', 'skip word', or 'use password X'.",
   ];
 
   if (hasPdf) {
     lines.push(
       "Inspect tools (call first if PDF text/pages unknown):",
       '- search_pdf:{"query":"str"}',
-      '- read_page:{"page":1}',
-      '- search_tools:{"query":"str"}'
+      '- read_page:{"page":1}'
     );
-  } else {
-    lines.push('- search_tools:{"query":"str"}');
   }
 
-  lines.push("Action tools:");
+  lines.push("Tools (exact slug:schema):");
   for (const t of tools) {
     lines.push(`- ${t.name}:${t.schemaHint} (${t.rule})`);
   }
 
-  if (tools[0]?.examples[0]) {
-    lines.push(`Ex: ${tools[0].examples[0]}`);
-  }
   return lines.join("\n");
+}
+
+/**
+ * Builds the full-catalog system prompt containing every tool in AI_TOOL_SPECS
+ * (0% retrieval miss rate for the 29-tool suite).
+ */
+export function buildFullCatalogSystemPrompt(hasPdf: boolean): string {
+  return buildReactSystemPrompt(AI_TOOL_SPECS, hasPdf);
 }

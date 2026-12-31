@@ -533,10 +533,17 @@ const TOOL_METADATA: Record<string, ToolMetadataOverride> = {
   },
   "add-watermark": {
     schemaHint: '{"text":"EXACT_USER_TEXT","opacity":0.25,"angle":35,"color":"#D91E47","position":"center","tiled":false,"pages":"all"}',
-    rule: 'Overlay watermark. Use exact key "text" with VERBATIM user string. NEVER invent CONFIDENTIAL.',
-    keywords: ["watermark", "stamp text", "overlay", "diagonal text", "confidential", "draft"],
-    examples: ['"watermark with 24429"->[{"toolSlug":"add-watermark","options":{"text":"24429","opacity":0.25}}]'],
-    aliases: ["add_watermark", "watermark_pdf", "watermark"],
+    rule: 'Overlay/mark/stamp text watermark. Use exact key "text" with VERBATIM user string. NEVER invent CONFIDENTIAL.',
+    keywords: [
+      "watermark", "mark", "mark as", "label", "tag", "stamp", "seal", "badge",
+      "stamp text", "overlay", "diagonal text", "confidential", "draft", "official",
+      "government", "copy", "internal",
+    ],
+    examples: [
+      '"watermark with 24429"->[{"toolSlug":"add-watermark","options":{"text":"24429","opacity":0.25}}]',
+      '"mark this as government"->[{"toolSlug":"add-watermark","options":{"text":"government","opacity":0.25}}]',
+    ],
+    aliases: ["add_watermark", "watermark_pdf", "watermark", "stamp_pdf", "label_pdf"],
   },
   "crop-pdf": {
     schemaHint: '{"marginPt":36,"pages":"all"}',

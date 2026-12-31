@@ -92,6 +92,17 @@ export function extractWatermarkText(prompt: string): string | null {
     }
   }
 
+  // 3b. "mark this as government" / "label pdf as internal" / "stamp as paid"
+  const markClause = prompt.match(
+    /\b(?:mark|label|tag|stamp)(?:\s+(?:this|the|my|a|it)(?:\s+(?:pdf|document|file|pages?))?|\s+(?:pdf|document|file|pages?))?\s+(?:as|with)\s+["']?([^"',.;]+?)["']?(?=\s+(?:and|then|also|at\s+opacity|opacity|on\s+page)\b|[.,;]|$)/i
+  );
+  if (markClause?.[1]) {
+    const candidate = stripTrailingPunct(markClause[1]);
+    if (candidate && !/^(?:it|this|that|the|a|an|my|pdf|document|file|jpg|jpeg|png|image|word|docx|excel|xlsx|pdf\/a)$/i.test(candidate)) {
+      return candidate;
+    }
+  }
+
   // 4. Text right before "watermark", e.g., "add DRAFT watermark" or "24429 watermark"
   const beforeWm = prompt.match(
     /\b([A-Za-z0-9_-]{2,40})\s+watermark\b/i
@@ -286,7 +297,15 @@ export function planActionsLocallyDetailed(ctx: PlanContext): LocalPlanOutcome {
     });
   }
 
-  if (/\b(watermark|confidential|draft)\b/.test(lower) && !/\breplace\b.*\bwith\b/.test(lower)) {
+  const hasExplicitWatermark = /\b(watermark|confidential|draft)\b/.test(lower);
+  const hasMarkAsClause =
+    /\b(?:mark|label|tag|stamp)(?:\s+(?:this|the|my|a|it)(?:\s+(?:pdf|document|file|pages?))?|\s+(?:pdf|document|file|pages?))?\s+(?:as|with)\s+(?!jpg|jpeg|png|image|word|docx|excel|xlsx|pptx|powerpoint|pdf\/a\b)/i.test(
+      lower
+    );
+  if (
+    (hasExplicitWatermark || hasMarkAsClause) &&
+    !/\breplace\b.*\bwith\b/.test(lower)
+  ) {
     const text = extractWatermarkText(ctx.prompt);
     if (!text) {
       return {

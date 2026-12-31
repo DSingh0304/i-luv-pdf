@@ -673,8 +673,222 @@ export function checkParameterGrounding(
       return { grounded: true };
     }
 
-    default:
+    case "pdf-to-jpg": {
+      if (!/\b(jpg|jpeg|png|images?|pics?|pictures?|photos?|render|dpi|raster|export\s+(?:as|to)\s+image|convert\s+to\s+image)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question:
+            'I did not see a request to export images. What would you like to do with this PDF (for example, add a watermark/label, edit text, rotate, compress, or convert to another format)?',
+          reason: "tool_choice: pdf-to-jpg is not grounded in prompt",
+        };
+      }
+      if (opts.dpi !== undefined) {
+        const dpiStr = String(opts.dpi);
+        if (!new RegExp(`\\b${dpiStr}\\b`).test(lower)) {
+          opts.dpi = "150";
+        }
+      }
       return { grounded: true };
+    }
+
+    case "pdf-to-word": {
+      if (!/\b(word|docx|doc|editable\s+doc)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to convert this PDF to Word (.docx), or perform a different edit?",
+          reason: "tool_choice: pdf-to-word is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "pdf-to-excel": {
+      if (!/\b(excel|xlsx|spreadsheet|csv|tables?|tabular|sheet)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to extract data into Excel (.xlsx), or perform a different edit?",
+          reason: "tool_choice: pdf-to-excel is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "pdf-to-powerpoint": {
+      if (!/\b(powerpoint|pptx|ppt|slides?|presentation|deck)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to convert this PDF to PowerPoint (.pptx), or perform a different edit?",
+          reason: "tool_choice: pdf-to-powerpoint is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "pdf-to-pdfa": {
+      if (!/\b(pdf\/?a|archiv\w*|iso\s*19005|long[\s-]*term)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to convert this PDF to archival PDF/A format, or perform a different edit?",
+          reason: "tool_choice: pdf-to-pdfa is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "word-to-pdf": {
+      if (!/\b(word|docx|doc)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Upload a .docx Word file to convert it to PDF, or clarify what you want to do.",
+          reason: "tool_choice: word-to-pdf is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "excel-to-pdf": {
+      if (!/\b(excel|xlsx|xls|spreadsheet|sheet)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Upload an .xlsx Excel file to convert it to PDF, or clarify what you want to do.",
+          reason: "tool_choice: excel-to-pdf is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "powerpoint-to-pdf": {
+      if (!/\b(powerpoint|pptx|ppt|slides?|presentation|deck)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Upload a .pptx PowerPoint file to convert it to PDF, or clarify what you want to do.",
+          reason: "tool_choice: powerpoint-to-pdf is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "html-to-pdf": {
+      if (!/\b(html|htm|webpage|web\s*page|markup|url|https?:)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to convert HTML content to PDF, or perform a different edit?",
+          reason: "tool_choice: html-to-pdf is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "jpg-to-pdf":
+    case "scan-to-pdf": {
+      if (!/\b(jpg|jpeg|png|webp|images?|photos?|scans?|scanned|camera|pictures?)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Upload image files to convert them to PDF, or clarify what you want to do with your PDF.",
+          reason: `tool_choice: ${toolSlug} is not grounded in prompt`,
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "compress-pdf": {
+      if (!/\b(compress|shrink|smaller|reduce|size|optimiz\w*|optimis\w*|kb|mb|lightweight|email\s*size)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to compress this PDF to reduce file size, or perform a different edit?",
+          reason: "tool_choice: compress-pdf is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "repair-pdf": {
+      if (!/\b(repair|fix|corrupt\w*|broken|recover|damag\w*|unreadable|xref)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to repair this PDF, or perform a different edit?",
+          reason: "tool_choice: repair-pdf is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "ocr-pdf": {
+      if (!/\b(ocr|searchab\w*|scan\w*|recogni[sz]e|tesseract|extract\s+text|read\s+text)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to run OCR to make this PDF searchable, or perform a different edit?",
+          reason: "tool_choice: ocr-pdf is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "merge-pdf": {
+      if (!/\b(merge|combine|join|unite|concat\w*|append|together)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to merge your PDFs together, or perform a different edit?",
+          reason: "tool_choice: merge-pdf is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "compare-pdf": {
+      if (!/\b(compare|diff|difference\w*|changes?\s+between|versus|vs\b)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to compare two PDFs, or perform a different edit?",
+          reason: "tool_choice: compare-pdf is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "rotate-pdf": {
+      if (!/\b(rotate|turn|orientation|upside\s*down|sideways|landscape|portrait|90|180|270|clockwise)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to rotate pages in this PDF (and by what angle: 90°, 180°, or 270°)?",
+          reason: "tool_choice: rotate-pdf is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "add-page-numbers": {
+      if (!/\b(number\w*|paginat\w*|page\s*#)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to add page numbers to this PDF, or perform a different edit?",
+          reason: "tool_choice: add-page-numbers is not grounded in prompt",
+        };
+      }
+      return { grounded: true };
+    }
+
+    case "unlock-pdf": {
+      if (!/\b(unlock|decrypt|unprotect|remove\s+password|strip\s+password|restrictions?)\b/.test(lower)) {
+        return {
+          grounded: false,
+          question: "Did you want to unlock/decrypt this PDF, or perform a different edit?",
+          reason: "tool_choice: unlock-pdf is not grounded in prompt",
+        };
+      }
+      if (typeof opts.password === "string" && opts.password.trim() && !isPasswordGroundedInPrompt(opts.password, userPrompt)) {
+        delete opts.password;
+      }
+      return { grounded: true };
+    }
+
+    default:
+      // Default-DENY: any unrecognized tool slug must never silently pass grounding!
+      return {
+        grounded: false,
+        question: "I wasn't sure which PDF tool matches your request. Could you clarify what you'd like to do?",
+        reason: `tool_choice: ${toolSlug} has no grounding rule`,
+      };
   }
 }
 
@@ -881,6 +1095,26 @@ export function executeSearchTools(
     observation: `Discovered tools:\n${lines.join("\n")}`,
     names: specs.map((s) => s.name),
   };
+}
+
+/**
+ * Redacts sensitive fields (password, base64 image payloads) before writing
+ * structured diagnostic logs to Workers Observability.
+ */
+export function redactOptionsForLog(
+  options: Record<string, unknown>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(options)) {
+    if (k.toLowerCase().includes("password")) {
+      out[k] = typeof v === "string" && v.length > 0 ? `[REDACTED:${v.length}]` : "";
+    } else if (k === "imageDataUrl" && typeof v === "string") {
+      out[k] = `[DATA_URL:${v.length}]`;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
 }
 
 /**
