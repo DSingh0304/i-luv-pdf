@@ -32,8 +32,9 @@ export default function ContactPage() {
             Contact &amp; Feedback
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-ink-2">
-            Have feedback, a tool suggestion, or found a bug? Reach out through any
-            of the channels below.
+            Have feedback, a tool suggestion, or found a bug? Reach out to{" "}
+            <strong className="font-semibold text-ink-1">Deep Shekhar Singh</strong>{" "}
+            through any of the channels below.
           </p>
         </header>
 
@@ -89,7 +90,7 @@ export default function ContactPage() {
             className="inline-flex min-h-[38px] shrink-0 items-center gap-2 rounded-xl bg-bmc px-4 py-2 text-xs font-bold text-[#0F172A]"
           >
             <Coffee className="h-4 w-4" />
-            <span>Buy Me a Coffee</span>
+            <span>Buy Deep Shekhar Singh a Coffee</span>
           </a>
         </section>
       </article>
