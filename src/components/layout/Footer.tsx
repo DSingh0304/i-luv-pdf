@@ -9,7 +9,7 @@ export function Footer() {
 
         <div className="flex w-full flex-col items-center justify-between gap-4 border-t border-line-1 pt-6 text-xs text-ink-3 sm:flex-row">
           <span>
-            © {new Date().getFullYear()} I-Luv-PDF · Privacy-First Browser &amp; Cloudflare Serverless PDF Tools
+            © {new Date().getFullYear()} I-Luv-PDF · Built by Deep Shekhar Singh · Privacy-First Browser &amp; Cloudflare Serverless PDF Tools
           </span>
           <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-4">
             <Link href="/about" className="hover:text-ink-1 hover:underline">
