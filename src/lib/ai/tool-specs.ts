@@ -304,6 +304,97 @@ export const TOOL_OPTION_SCHEMAS: Record<string, z.ZodType<Record<string, unknow
     }),
 
   "compare-pdf": z.object({}).strict(),
+
+  "image-converter": z
+    .object({
+      targetFormat: z.enum(["png", "jpeg", "webp", "avif", "bmp"]).optional(),
+      quality: z.number().min(10).max(100).optional(),
+      background: z.string().max(20).optional(),
+    })
+    .strict(),
+
+  "compress-image": z
+    .object({
+      quality: z.number().min(10).max(95).optional(),
+      maxWidth: z.number().int().min(0).max(8000).optional(),
+      outputFormat: z.enum(["auto", "jpeg", "webp"]).optional(),
+    })
+    .strict(),
+
+  "resize-image": z
+    .object({
+      mode: z.enum(["dimensions", "percent"]).optional(),
+      width: z.number().int().min(0).max(10000).optional(),
+      height: z.number().int().min(0).max(10000).optional(),
+      scalePercent: z.number().min(5).max(400).optional(),
+      maintainAspect: z.boolean().optional(),
+    })
+    .strict(),
+
+  "crop-image": z
+    .object({
+      xPct: z.number().min(0).max(95).optional(),
+      yPct: z.number().min(0).max(95).optional(),
+      wPct: z.number().min(5).max(100).optional(),
+      hPct: z.number().min(5).max(100).optional(),
+    })
+    .strict(),
+
+  "rotate-flip-image": z
+    .object({
+      angle: z.enum(["0", "90", "180", "270"]).optional(),
+      flipHorizontal: z.boolean().optional(),
+      flipVertical: z.boolean().optional(),
+    })
+    .strict(),
+
+  "watermark-image": z
+    .object({
+      text: z.string().max(160).optional(),
+      position: z
+        .enum(["center", "bottom-right", "bottom-left", "top-right", "top-left"])
+        .optional(),
+      opacity: z.number().min(0.05).max(1).optional(),
+      fontSize: z.number().min(10).max(200).optional(),
+      color: z.string().max(20).optional(),
+    })
+    .strict(),
+
+  "blur-redact-image": z
+    .object({
+      mode: z.enum(["pixelate", "blur", "blackout"]).optional(),
+      xPct: z.number().min(0).max(95).optional(),
+      yPct: z.number().min(0).max(95).optional(),
+      wPct: z.number().min(2).max(100).optional(),
+      hPct: z.number().min(2).max(100).optional(),
+      intensity: z.number().min(4).max(48).optional(),
+    })
+    .strict(),
+
+  "image-filters": z
+    .object({
+      brightness: z.number().min(25).max(200).optional(),
+      contrast: z.number().min(25).max(200).optional(),
+      saturation: z.number().min(0).max(200).optional(),
+      grayscale: z.boolean().optional(),
+      sepia: z.boolean().optional(),
+      invert: z.boolean().optional(),
+    })
+    .strict(),
+
+  "strip-image-metadata": z
+    .object({
+      mode: z.enum(["lossless", "reencode"]).optional(),
+    })
+    .strict(),
+
+  "svg-to-image": z
+    .object({
+      format: z.enum(["png", "jpeg", "webp"]).optional(),
+      scale: z.number().min(1).max(4).optional(),
+      background: z.string().max(20).optional(),
+    })
+    .strict(),
 };
 
 export interface AiToolSpec {
@@ -593,6 +684,76 @@ const TOOL_METADATA: Record<string, ToolMetadataOverride> = {
     keywords: ["compare", "diff", "difference", "changes between"],
     examples: ['"compare the two pdfs"->[{"toolSlug":"compare-pdf","options":{}}]'],
     aliases: ["compare_pdf", "diff_pdf"],
+  },
+  "image-converter": {
+    schemaHint: '{"targetFormat":"webp"|"png"|"jpeg"|"avif"|"bmp","quality":88}',
+    rule: "Convert images between PNG, JPG, WebP, AVIF, and BMP.",
+    keywords: ["convert image", "png to jpg", "jpg to webp", "webp to png", "avif"],
+    examples: [],
+    aliases: ["convert_image"],
+  },
+  "compress-image": {
+    schemaHint: '{"quality":75,"maxWidth":0,"outputFormat":"auto"}',
+    rule: "Compress images to reduce file size.",
+    keywords: ["compress image", "shrink image", "reduce image size"],
+    examples: [],
+    aliases: ["compress_image"],
+  },
+  "resize-image": {
+    schemaHint: '{"mode":"dimensions"|"percent","width":1200,"height":0,"scalePercent":50}',
+    rule: "Resize images by pixel dimensions or percentage.",
+    keywords: ["resize image", "scale image", "dimensions"],
+    examples: [],
+    aliases: ["resize_image"],
+  },
+  "crop-image": {
+    schemaHint: '{"xPct":10,"yPct":10,"wPct":80,"hPct":80}',
+    rule: "Crop an image to a rectangular region.",
+    keywords: ["crop image", "trim image"],
+    examples: [],
+    aliases: ["crop_image"],
+  },
+  "rotate-flip-image": {
+    schemaHint: '{"angle":"0"|"90"|"180"|"270","flipHorizontal":false,"flipVertical":false}',
+    rule: "Rotate and flip images.",
+    keywords: ["rotate image", "flip image"],
+    examples: [],
+    aliases: ["rotate_image"],
+  },
+  "watermark-image": {
+    schemaHint: '{"text":"...","position":"bottom-right","opacity":0.45,"fontSize":32}',
+    rule: "Add a text watermark onto images.",
+    keywords: ["watermark image"],
+    examples: [],
+    aliases: ["watermark_image"],
+  },
+  "blur-redact-image": {
+    schemaHint: '{"mode":"pixelate"|"blur"|"blackout","xPct":20,"yPct":20,"wPct":40,"hPct":25}',
+    rule: "Blur, pixelate, or black out a region in an image.",
+    keywords: ["blur image", "pixelate image", "redact image"],
+    examples: [],
+    aliases: ["blur_image"],
+  },
+  "image-filters": {
+    schemaHint: '{"brightness":100,"contrast":100,"saturation":100,"grayscale":false}',
+    rule: "Apply brightness, contrast, saturation, grayscale, sepia, or invert filters.",
+    keywords: ["image filters", "grayscale", "sepia"],
+    examples: [],
+    aliases: ["image_filters"],
+  },
+  "strip-image-metadata": {
+    schemaHint: '{"mode":"lossless"|"reencode"}',
+    rule: "Strip EXIF, GPS, and camera metadata from images.",
+    keywords: ["strip exif", "remove metadata", "exif"],
+    examples: [],
+    aliases: ["strip_exif"],
+  },
+  "svg-to-image": {
+    schemaHint: '{"format":"png"|"jpeg"|"webp","scale":2}',
+    rule: "Rasterize SVG vectors to PNG, JPG, or WebP.",
+    keywords: ["svg to png", "svg to jpg"],
+    examples: [],
+    aliases: ["svg_to_png"],
   },
 };
 

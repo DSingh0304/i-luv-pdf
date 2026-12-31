@@ -118,12 +118,12 @@ export function HomeWorkspace() {
       {/* Hero */}
       <section className="mx-auto max-w-3xl space-y-3 text-center">
         <h1 className="text-3xl font-bold tracking-tight text-ink-1 sm:text-5xl">
-          Every PDF tool you need,{" "}
+          Every PDF &amp; Image tool you need,{" "}
           <span className="text-brand">privately in your browser</span>.
         </h1>
         <p className="mx-auto max-w-2xl text-sm leading-relaxed text-ink-2 sm:text-base">
-          Merge, split, compress, convert, OCR, redact, and sign PDFs in seconds —
-          or let our AI Assistant plan multi-step edits with per-step revert.
+          Merge, split, compress, convert, OCR, redact PDFs — plus convert,
+          compress, resize, crop, watermark, and strip EXIF from images in seconds.
         </p>
       </section>
 
@@ -150,7 +150,7 @@ export function HomeWorkspace() {
             ref={inputRef}
             type="file"
             multiple
-            accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.pptx,.xlsx,.html"
+            accept=".pdf,.jpg,.jpeg,.png,.webp,.avif,.bmp,.gif,.svg,.docx,.pptx,.xlsx,.html"
             className="hidden"
             onChange={(e) => {
               handleFilesAdded(e.target.files);

@@ -4,7 +4,8 @@ export type ToolCategory =
   | "convert-to"
   | "convert-from"
   | "edit"
-  | "security";
+  | "security"
+  | "image";
 
 export type ToolExecutionMode = "client" | "edge";
 

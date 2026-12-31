@@ -466,8 +466,8 @@ describe("ReAct Orchestrator, Canonicalization, Reflexion & DAG Ordering", () =>
     expect(oneMerge.errors[0]).toContain("at least 2");
   });
 
-  it("has strict Zod schemas and AI specs for all 29 catalog tools", () => {
-    expect(TOOL_CATALOG.length).toBe(29);
+  it("has strict Zod schemas and AI specs for all 39 catalog tools", () => {
+    expect(TOOL_CATALOG.length).toBe(39);
     for (const tool of TOOL_CATALOG) {
       expect(TOOL_OPTION_SCHEMAS[tool.slug]).toBeDefined();
       expect(TOOL_SPEC_BY_NAME.get(tool.slug)).toBeDefined();
