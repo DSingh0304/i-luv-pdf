@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 const TOC = [
   { id: "local-files", label: "Local File Processing" },
   { id: "ai-metadata", label: "AI Planner Metadata" },
-  { id: "cookies-ads", label: "Cookies & Consent Mode v2" },
+  { id: "cookies-ads", label: "Google AdSense, Cookies & Consent" },
   { id: "contact", label: "Privacy Questions" },
 ];
 
@@ -78,13 +78,40 @@ export default function PrivacyPage() {
 
         <section id="cookies-ads" className="space-y-2">
           <h2 className="text-lg font-bold text-ink-1">
-            Cookies &amp; Consent Mode v2
+            Google AdSense, Cookies &amp; Consent
           </h2>
           <p className="text-sm leading-relaxed text-ink-2">
             We store your light/dark theme preference in browser local storage.
-            Optional advertising scripts load only when enabled and respect Google
-            Consent Mode v2 preferences, so you can decline ad personalization at any
-            time without losing access to any feature.
+            To keep all tools 100% free, this site displays ads served by{" "}
+            <strong className="font-semibold text-ink-1">Google AdSense</strong>.
+            Third-party vendors, including Google, use cookies (such as the
+            DoubleClick cookie) to serve ads based on your prior visits to this
+            website or other websites.
+          </p>
+          <p className="text-sm leading-relaxed text-ink-2">
+            Consent preferences are managed via Google&apos;s Privacy &amp;
+            Messaging consent banner with Google Consent Mode v2 enabled
+            (defaulting ad storage and personalization signals to denied until
+            consent is granted). You can opt out of personalized advertising at
+            any time in{" "}
+            <a
+              href="https://adssettings.google.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-brand underline"
+            >
+              Google Ad Settings
+            </a>{" "}
+            and review how Google uses data at{" "}
+            <a
+              href="https://policies.google.com/technologies/ads"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-brand underline"
+            >
+              Google Advertising Policies
+            </a>
+            .
           </p>
         </section>
 

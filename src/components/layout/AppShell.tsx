@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { ConsentBanner } from "../ui/ConsentBanner";
 import { CommandPalette } from "./CommandPalette";
 import { Footer } from "./Footer";
 import { Navbar } from "./Navbar";
@@ -26,7 +25,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main className="flex-1">{children}</main>
       <Footer />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
-      <ConsentBanner />
     </div>
   );
 }

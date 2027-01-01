@@ -325,7 +325,7 @@ export function ToolRunner({ tool }: { tool: PdfToolDefinition }) {
                 <li key={i}>{step}</li>
               ))}
             </ol>
-            <div className="mt-5 flex justify-center">
+            <div className="mt-6 flex justify-center">
               <AdSlot slotId={`tool-${tool.slug}-rail`} variant="rail" />
             </div>
           </div>

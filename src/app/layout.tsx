@@ -19,6 +19,12 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://pdfs.ysinghc.in";
+const RAW_ADSENSE_ID = process.env.NEXT_PUBLIC_ADSENSE_CLIENT_ID?.trim() || "";
+const ADSENSE_CLIENT_ID = /^ca-pub-\d{16}$/.test(RAW_ADSENSE_ID)
+  ? RAW_ADSENSE_ID
+  : "";
+
+const CONSENT_DEFAULT_SCRIPT = `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:'denied',wait_for_update:500});`;
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -67,6 +73,9 @@ export const metadata: Metadata = {
     description:
       "39 free browser-native PDF and image tools with an AI assistant. Zero file uploads.",
   },
+  ...(ADSENSE_CLIENT_ID
+    ? { other: { "google-adsense-account": ADSENSE_CLIENT_ID } }
+    : {}),
 };
 
 export const viewport: Viewport = {
@@ -83,6 +92,20 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       suppressHydrationWarning
       className={`${instrumentSans.variable} ${jetbrainsMono.variable}`}
     >
+      <head>
+        {ADSENSE_CLIENT_ID && (
+          <>
+            <script
+              dangerouslySetInnerHTML={{ __html: CONSENT_DEFAULT_SCRIPT }}
+            />
+            <script
+              async
+              src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT_ID}`}
+              crossOrigin="anonymous"
+            />
+          </>
+        )}
+      </head>
       <body className="min-h-dvh antialiased">
         <AppShell>{children}</AppShell>
       </body>
