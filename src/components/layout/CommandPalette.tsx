@@ -130,9 +130,6 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                       </div>
                     </div>
                     <div className="ml-3 flex shrink-0 items-center gap-2">
-                      <span className="rounded-full bg-surface px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-ink-3 border border-line-1">
-                        {tool.mode === "client" ? "Local" : "Edge"}
-                      </span>
                       <ArrowRight className="h-4 w-4 text-ink-3" />
                     </div>
                   </button>

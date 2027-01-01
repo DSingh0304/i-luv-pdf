@@ -14,20 +14,6 @@ export function ToolCard({ tool }: { tool: PdfToolDefinition }) {
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-subtle">
             <ToolIcon name={tool.iconName} className="h-5 w-5 text-brand" />
           </span>
-          <span
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
-              tool.mode === "client"
-                ? "bg-ok/10 text-ok"
-                : "bg-warn/10 text-warn"
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                tool.mode === "client" ? "bg-ok" : "bg-warn"
-              }`}
-            />
-            {tool.mode === "client" ? "Local" : "Edge"}
-          </span>
         </div>
 
         <h3 className="text-sm font-bold text-ink-1">{tool.name}</h3>

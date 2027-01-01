@@ -366,21 +366,6 @@ export function ManualMode() {
                       color={tool.accentColor}
                     />
                   </span>
-                  <span
-                    className="inline-flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-wider"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{
-                        backgroundColor:
-                          tool.mode === "client"
-                            ? "var(--status-ok)"
-                            : "var(--status-warn)",
-                      }}
-                    />
-                    {tool.mode === "client" ? "Local" : "Edge"}
-                  </span>
                 </div>
                 <div className="text-sm font-semibold tracking-tight">
                   {tool.name}
